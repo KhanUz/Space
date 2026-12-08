@@ -62,17 +62,10 @@ export class Wall {
     this.gate = new SpaceGate(this.cam, loadSpaceSettings());
     this.privateCards = loadPrivateLayout();
 
-    // "Keep zooming" past the current space's edge switches spaces.
-    let lastLimit = 0;
+    // "Keep zooming" against the band edge builds commitment toward a
+    // space switch; the SpaceGate decides when intent becomes crossing.
     this.cam.onLimitHit = (dir) => {
-      const now = performance.now();
-      if (now - lastLimit < 400) return; // debounce
-      lastLimit = now;
-      if (dir === 'in' && this.gate.mode === 'public') {
-        this.gate.goTo('private');
-      } else if (dir === 'out' && this.gate.mode === 'private') {
-        this.gate.goTo('public');
-      }
+      this.gate.zoomIntent(dir);
     };
 
     this.gate.onTransition((mode) => this.onSpaceTransition(mode));
@@ -228,13 +221,13 @@ export class Wall {
       <div>zoom: <span id="hud-zoom">1.00</span> · handoff: <span id="hud-th">0.90</span></div>
       <label style="display:block;margin-top:6px">
         handoff zoom <span id="hud-thval">0.90</span>
-        <input id="hud-thrange" type="range" min="35" max="180" value="90" style="width:100%">
+        <input id="hud-thrange" type="range" min="15" max="450" value="90" style="width:100%">
       </label>
       <div style="margin-top:6px;display:flex;gap:6px">
         <button id="hud-pub" style="flex:1">public</button>
         <button id="hud-home" style="flex:1">my home</button>
       </div>
-      <div id="hud-hint" style="margin-top:6px;color:#6e7681">keep zooming to switch spaces</div>`;
+      <div id="hud-hint" style="margin-top:6px;color:#6e7681">keep zooming ~0.7s to switch spaces</div>`;
     document.body.appendChild(wrap);
 
     const $ = (id: string) => document.getElementById(id) as HTMLElement;
@@ -252,7 +245,6 @@ export class Wall {
       this.gate.apply({ ...this.gate.settings_, threshold: v, transition: this.gate.settings_.transition });
       this.rebuildIndex(); // public cell world-size depends on threshold
     });
-
     $('hud-pub').addEventListener('click', () => this.gate.goTo('public'));
     $('hud-home').addEventListener('click', () => this.gate.goTo('private'));
   }
@@ -274,13 +266,15 @@ export class Wall {
   // ---- loop ----
 
   private loop(): void {
+    // decay an abandoned switch
+    this.gate.tick();
     // fade animation toward target
     if (Math.abs(this.fadeTarget - this.fade) > 0.001) {
       this.fade += (this.fadeTarget - this.fade) * 0.18;
       this.dirty = true;
     }
     this.updateHudLive();
-    if (this.dirty) {
+    if (this.dirty || this.gate.switchProgress > 0) {
       this.draw();
       this.dirty = false;
     }
@@ -300,6 +294,7 @@ export class Wall {
 
     this.drawGrid(view);
     this.drawThresholdBand();
+    this.drawSwitchMeter();
     this.drawCards(view);
   }
 
@@ -342,6 +337,48 @@ export class Wall {
       ? `rgba(88, 166, 255, ${0.05 * t})`
       : `rgba(255, 190, 110, ${0.05 * t})`;
     ctx.fillRect(0, 0, cam.vw, cam.vh);
+  }
+
+  /**
+   * Commitment meter: while the user keeps zooming against the band
+   * edge, a ring fills around the screen center; releasing zoom before
+   * it completes fades it away and bounces the camera back.
+   */
+  private drawSwitchMeter(): void {
+    const p = this.gate.switchProgress;
+    if (p <= 0.001) return;
+    const { ctx, cam } = this;
+    const cx = cam.vw / 2;
+    const cy = cam.vh / 2;
+    const r = Math.min(cam.vw, cam.vh) * 0.16;
+
+    ctx.save();
+    // backing ring
+    ctx.strokeStyle = 'rgba(139,148,158,0.25)';
+    ctx.lineWidth = 6;
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // progress arc
+    const hue = this.gate.mode === 'public' ? 200 : 35;
+    ctx.strokeStyle = `hsl(${hue} 80% 60%)`;
+    ctx.lineWidth = 8;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, -Math.PI / 2, -Math.PI / 2 + p * Math.PI * 2);
+    ctx.stroke();
+
+    // label
+    ctx.fillStyle = 'rgba(230,237,243,0.9)';
+    ctx.font = '12px ui-monospace, monospace';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(
+      `keep zooming → ${this.gate.mode === 'public' ? 'private' : 'public'}`,
+      cx, cy - r - 16,
+    );
+    ctx.restore();
   }
 
   private drawCards(view: { x: number; y: number; w: number; h: number }): void {

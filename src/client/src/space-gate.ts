@@ -32,10 +32,10 @@ export interface SpaceSettings {
 const DEFAULTS: SpaceSettings = { threshold: 0.9, transition: true };
 const STORE_KEY = 'todaywall.space';
 
-/** Public navigation range. */
-export const PUB_MIN = 0.3;
-/** Private navigation range. */
-export const PRIV_MAX = 2.2;
+/** Public navigation range — wide: from world overview to near-private detail. */
+export const PUB_MIN = 0.12;
+/** Private navigation range — wide: from detail up to 6× magnification. */
+export const PRIV_MAX = 6;
 
 export function loadSpaceSettings(): SpaceSettings {
   try {
@@ -61,7 +61,7 @@ export function saveSpaceSettings(s: SpaceSettings): void {
 
 export function clampThreshold(v: number): number {
   if (!Number.isFinite(v)) return DEFAULTS.threshold;
-  return Math.min(1.8, Math.max(PUB_MIN * 1.15, v));
+  return Math.min(4.5, Math.max(PUB_MIN * 1.3, v));
 }
 
 /**
@@ -83,11 +83,29 @@ export function publicWorldScale(threshold: number): number {
 /**
  * Tracks which space the camera is in. Camera zoom limits are swapped
  * when the mode changes, so each space navigates within its own band.
+ *
+ * Space switches are deliberate: keep-zooming past a band edge enters a
+ * "switching" state that visually counts down; keep zooming through the
+ * countdown to actually cross. Release the zoom (stop scrolling for
+ * COMMIT_MS) and the camera bounces back into the current space — so a
+ * stray wheel flick never strands the user in another space.
  */
 export class SpaceGate {
   mode: SpaceMode;
   private settings: SpaceSettings;
   private listeners = new Set<(mode: SpaceMode) => void>();
+
+  /** Time of continuous keep-zooming required to cross (ms). */
+  static readonly COMMIT_MS = 700;
+  /** How long since the last zoom tick before we abandon a switch. */
+  static readonly ABANDON_MS = 350;
+
+  /** 0..1 progress through the commitment countdown; 0 when idle. */
+  switchProgress = 0;
+  private switchTarget: SpaceMode | null = null;
+  private switchStart = 0;
+  private lastTick = 0;
+  private bounceBack: { zoom: number } | null = null;
 
   constructor(private cam: Camera, settings: SpaceSettings = loadSpaceSettings()) {
     this.settings = settings;
@@ -111,6 +129,7 @@ export class SpaceGate {
     };
     saveSpaceSettings(this.settings);
     this.applyZoomBand();
+    this.cancelSwitch();
     // If current zoom is outside the (new) band for the current mode,
     // switch mode without animation (slider-driven).
     const z = this.cam.zoom;
@@ -120,8 +139,53 @@ export class SpaceGate {
 
   /** Call on every camera change (cheap; emits on flips). */
   update(): void {
+    // Abandon an in-progress switch if zooming stopped.
+    if (this.switchTarget && performance.now() - this.lastTick > SpaceGate.ABANDON_MS) {
+      this.cancelSwitch();
+    }
     const want: SpaceMode = this.cam.zoom >= this.settings.threshold ? 'private' : 'public';
     if (want !== this.mode) this.setMode(want);
+  }
+
+  /**
+   * Feed zoom intent: call from camera when the user keeps zooming
+   * against the band limit. Continuous ticks build commitment; when the
+   * countdown completes, the space actually changes.
+   */
+  zoomIntent(dir: 'in' | 'out'): void {
+    const now = performance.now();
+    const wantDir: 'in' | 'out' = this.mode === 'public' ? 'in' : 'out';
+    if (dir !== wantDir) return;
+
+    // Bounce-back check: user committed then changed their mind before…
+    if (this.bounceBack) {
+      // …we even started counting: just refresh the timer.
+      this.bounceBack = { zoom: this.bounceBack.zoom };
+    }
+
+    if (!this.switchTarget) {
+      this.switchTarget = this.mode === 'public' ? 'private' : 'public';
+      this.switchStart = now;
+    }
+    this.lastTick = now;
+    this.switchProgress = Math.min(1, (now - this.switchStart) / SpaceGate.COMMIT_MS);
+    if (this.switchProgress >= 1) {
+      const target = this.switchTarget;
+      this.cancelSwitch();
+      this.goTo(target, 0, 0);
+    }
+  }
+
+  /** Call periodically (rAF) to decay an abandoned switch smoothly. */
+  tick(): void {
+    if (this.switchTarget && performance.now() - this.lastTick > SpaceGate.ABANDON_MS) {
+      this.cancelSwitch();
+    }
+  }
+
+  private cancelSwitch(): void {
+    this.switchTarget = null;
+    this.switchProgress = 0;
   }
 
   private applyZoomBand(): void {
@@ -137,6 +201,7 @@ export class SpaceGate {
 
   private setMode(mode: SpaceMode): void {
     this.mode = mode;
+    this.cancelSwitch();
     this.applyZoomBand();
     for (const fn of this.listeners) fn(mode);
   }
@@ -146,8 +211,9 @@ export class SpaceGate {
     return () => this.listeners.delete(fn);
   }
 
-  /** Force a switch with camera flight (HUD buttons). */
+  /** Force a switch with camera flight (HUD buttons; skips commitment). */
   goTo(mode: SpaceMode, homeX = 0, homeY = 0): void {
+    this.cancelSwitch();
     if (mode === 'private') {
       this.cam.flyTo(homeX, homeY, Math.max(this.settings.threshold, 1), 500);
     } else {

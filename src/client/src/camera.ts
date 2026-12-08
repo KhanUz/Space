@@ -22,6 +22,16 @@ export class Camera {
    */
   locked = false;
 
+  /**
+   * Zoom limits for the current space. When a wheel/pinch attempt goes
+   * beyond a limit, onLimitHit fires (repeatedly, guard upstream) —
+   * the wall uses this as the "keep zooming" gesture that switches
+   * between public and private.
+   */
+  minZoom = MIN_ZOOM;
+  maxZoom = MAX_ZOOM;
+  onLimitHit: ((dir: 'in' | 'out') => void) | null = null;
+
   private vx = 0;
   private vy = 0;
   private raf = 0;
@@ -69,8 +79,16 @@ export class Camera {
 
   /** Zoom keeping the world point under the cursor stationary. */
   zoomAt(sx: number, sy: number, factor: number): void {
+    const target = this.zoom * factor;
+    const dir: 'in' | 'out' = factor > 1 ? 'in' : 'out';
+    const clamped = Math.min(this.maxZoom, Math.max(this.minZoom, target));
+    if (target !== clamped) {
+      // Attempted beyond this space's range — signal the wall to swap
+      // spaces instead of just silently sticking.
+      this.onLimitHit?.(dir);
+    }
     const before = this.screenToWorld(sx, sy);
-    this.zoom = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, this.zoom * factor));
+    this.zoom = clamped;
     const after = this.screenToWorld(sx, sy);
     this.x += before.x - after.x;
     this.y += before.y - after.y;

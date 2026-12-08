@@ -1,8 +1,8 @@
 import { Camera } from './camera';
-import { SpatialIndex, cellRect, visibleCells, cellAt, type Entity } from './spatial';
+import { SpatialIndex, visibleCells, cellAt, type Entity } from './spatial';
 import { CELL_W, CELL_H } from '../../shared/coords';
 import {
-  SpaceGate, loadSpaceSettings, clampThreshold, type SpaceMode,
+  SpaceGate, loadSpaceSettings, clampThreshold, publicWorldScale, type SpaceMode,
 } from './space-gate';
 import {
   publicLayout, loadPrivateLayout, savePrivateLayout, moveCard, resizeCard,
@@ -17,6 +17,9 @@ interface Block extends Entity {
   kind: LayoutCard['kind'];
   wCells: number;
   hCells: number;
+  /** world-units per cell for this block (public cells are bigger) */
+  unitW: number;
+  unitH: number;
 }
 
 const KIND_HUE: Record<LayoutCard['kind'], number> = {
@@ -59,6 +62,19 @@ export class Wall {
     this.gate = new SpaceGate(this.cam, loadSpaceSettings());
     this.privateCards = loadPrivateLayout();
 
+    // "Keep zooming" past the current space's edge switches spaces.
+    let lastLimit = 0;
+    this.cam.onLimitHit = (dir) => {
+      const now = performance.now();
+      if (now - lastLimit < 400) return; // debounce
+      lastLimit = now;
+      if (dir === 'in' && this.gate.mode === 'public') {
+        this.gate.goTo('private');
+      } else if (dir === 'out' && this.gate.mode === 'private') {
+        this.gate.goTo('public');
+      }
+    };
+
     this.gate.onTransition((mode) => this.onSpaceTransition(mode));
     this.fade = this.gate.mode === 'private' ? 1 : 0;
     this.fadeTarget = this.fade;
@@ -76,12 +92,19 @@ export class Wall {
 
   private rebuildIndex(): void {
     this.index = new SpatialIndex<Block>();
-    const source: LayoutCard[] =
-      this.gate.mode === 'private' ? this.privateCards : publicLayout();
-    for (const c of source) {
+    // Public cells are authored LARGER in world units so their on-screen
+    // size at public zooms matches private cells at zoom 1.
+    const scale = publicWorldScale(this.gate.threshold);
+    const source: [LayoutCard[], number] =
+      this.gate.mode === 'private'
+        ? [this.privateCards, 1]
+        : [publicLayout(), scale];
+    const [cards, unit] = source;
+    for (const c of cards) {
       this.index.insert({
         id: c.id, cx: c.cx, cy: c.cy,
         label: c.label, kind: c.kind, wCells: c.wCells, hCells: c.hCells,
+        unitW: CELL_W * unit, unitH: CELL_H * unit,
       });
     }
     this.dirty = true;
@@ -202,16 +225,16 @@ export class Wall {
     ].join(';');
     wrap.innerHTML = `
       <div>space: <b id="hud-mode">public</b></div>
-      <div>zoom: <span id="hud-zoom">1.00</span> · threshold: <span id="hud-th">0.90</span></div>
+      <div>zoom: <span id="hud-zoom">1.00</span> · handoff: <span id="hud-th">0.90</span></div>
       <label style="display:block;margin-top:6px">
-        threshold <span id="hud-thval">0.90</span>
-        <input id="hud-thrange" type="range" min="12" max="250" value="90" style="width:100%">
+        handoff zoom <span id="hud-thval">0.90</span>
+        <input id="hud-thrange" type="range" min="35" max="180" value="90" style="width:100%">
       </label>
       <div style="margin-top:6px;display:flex;gap:6px">
         <button id="hud-pub" style="flex:1">public</button>
         <button id="hud-home" style="flex:1">my home</button>
       </div>
-      <div id="hud-hint" style="margin-top:6px;color:#6e7681">public layout: admin-set</div>`;
+      <div id="hud-hint" style="margin-top:6px;color:#6e7681">keep zooming to switch spaces</div>`;
     document.body.appendChild(wrap);
 
     const $ = (id: string) => document.getElementById(id) as HTMLElement;
@@ -227,6 +250,7 @@ export class Wall {
       $('hud-thval').textContent = v.toFixed(2);
       $('hud-th').textContent = v.toFixed(2);
       this.gate.apply({ ...this.gate.settings_, threshold: v, transition: this.gate.settings_.transition });
+      this.rebuildIndex(); // public cell world-size depends on threshold
     });
 
     $('hud-pub').addEventListener('click', () => this.gate.goTo('public'));
@@ -325,10 +349,12 @@ export class Wall {
     const blocks = this.index.queryRect(view.x - 100, view.y - 100, view.w + 200, view.h + 200);
 
     for (const b of blocks) {
-      const r = cellRect(b.cx, b.cy);
-      const w = b.wCells * CELL_W;
-      const h = b.hCells * CELL_H;
-      const p = cam.worldToScreen(r.x, r.y);
+      // top-left corner of the block in world units
+      const wx = b.cx * b.unitW;
+      const wy = b.cy * b.unitH;
+      const w = b.wCells * b.unitW;
+      const h = b.hCells * b.unitH;
+      const p = cam.worldToScreen(wx, wy);
       const sw = w * cam.zoom;
       const sh = h * cam.zoom;
       if (p.x + sw < 0 || p.y + sh < 0 || p.x > cam.vw || p.y > cam.vh) continue;

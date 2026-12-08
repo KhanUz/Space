@@ -112,6 +112,15 @@ export class Camera {
     this.raf = requestAnimationFrame(step);
   }
 
+  /** Instantly set the camera (plane swaps use this). */
+  jumpTo(wx: number, wy: number, zoom: number): void {
+    cancelAnimationFrame(this.raf);
+    this.x = wx;
+    this.y = wy;
+    this.zoom = zoom;
+    this.onChange();
+  }
+
   // ---- input ----
 
   private attachInput(): void {

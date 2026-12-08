@@ -319,26 +319,28 @@ export class Wall {
     ctx.fillRect(0, 0, cam.vw, cam.vh);
   }
 
+  /**
+   * Grid with a fixed spacing on screen: one cell at normal scale,
+   * whatever the zoom. It scrolls with the wall, so it lines up with the
+   * cells at normal scale (zoom 1) and not at other zooms.
+   */
   private drawGrid(): void {
     const { ctx, cam } = this;
-    const tl = cam.screenToWorld(0, 0);
-    const br = cam.screenToWorld(cam.vw, cam.vh);
-    // Keep lines about 48 px apart, so the line count stays bounded when
-    // zoomed far out.
-    const step = Math.max(1, Math.ceil(48 / (CELL_H * cam.zoom)));
-    const dx = CELL_W * step;
-    const dy = CELL_H * step;
+    // Screen position of the world origin, wrapped to one grid step. The
+    // JS % keeps the sign of its left operand, so wrap twice for >= 0.
+    const ox = (((cam.vw / 2 - cam.x * cam.zoom) % CELL_W) + CELL_W) % CELL_W;
+    const oy = (((cam.vh / 2 - cam.y * cam.zoom) % CELL_H) + CELL_H) % CELL_H;
 
     ctx.lineWidth = 1;
     ctx.strokeStyle = 'rgba(139, 148, 158, 0.10)';
     ctx.beginPath();
-    for (let x = Math.floor(tl.x / dx) * dx; x <= br.x; x += dx) {
-      const sx = Math.round(cam.worldToScreen(x, 0).x) + 0.5;
+    for (let x = ox; x <= cam.vw; x += CELL_W) {
+      const sx = Math.round(x) + 0.5;
       ctx.moveTo(sx, 0);
       ctx.lineTo(sx, cam.vh);
     }
-    for (let y = Math.floor(tl.y / dy) * dy; y <= br.y; y += dy) {
-      const sy = Math.round(cam.worldToScreen(0, y).y) + 0.5;
+    for (let y = oy; y <= cam.vh; y += CELL_H) {
+      const sy = Math.round(y) + 0.5;
       ctx.moveTo(0, sy);
       ctx.lineTo(cam.vw, sy);
     }

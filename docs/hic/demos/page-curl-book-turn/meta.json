@@ -1,0 +1,15 @@
+{
+  "title": "Page Curl / Book Turn",
+  "description": "Two HTML pages drawn as WebGL textures on planes that simulate a page curl. Drag to turn the page. The back shows the next page's content, correctly mirrored.",
+  "tags": ["demo", "webgl", "animation", "3d", "interactive"],
+  "author": "En Dash Consulting",
+  "dateCreated": "2026-04-10",
+  "context": "webgl",
+  "difficulty": "advanced",
+  "features": ["layoutsubtree", "drawElementImage", "onpaint", "requestPaint"],
+  "browserSupport": {
+    "chrome": true,
+    "firefox": false,
+    "safari": false
+  }
+}

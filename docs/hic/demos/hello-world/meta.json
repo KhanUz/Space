@@ -1,0 +1,16 @@
+{
+  "title": "Hello World",
+  "description": "The simplest HTML-in-Canvas demo: a styled div drawn into canvas with drawElementImage, with the minimal boilerplate annotated.",
+  "tags": ["basics", "beginner", "boilerplate"],
+  "author": "En Dash Consulting",
+  "dateCreated": "2026-04-10",
+  "dateUpdated": "2026-04-10",
+  "context": "2d",
+  "difficulty": "beginner",
+  "features": ["layoutsubtree", "drawElementImage", "onpaint"],
+  "browserSupport": {
+    "chrome": true,
+    "firefox": false,
+    "safari": false
+  }
+}

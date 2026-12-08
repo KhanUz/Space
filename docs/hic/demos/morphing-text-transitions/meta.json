@@ -1,0 +1,15 @@
+{
+  "title": "Morphing Text Transitions",
+  "description": "Two HTML text layouts morph into each other via canvas pixel manipulation. Crossfade, dissolve, wave wipe, and pixel sort work across different DOM structures, which CSS alone can't do.",
+  "tags": ["demo", "2d", "animation", "text"],
+  "author": "En Dash Consulting",
+  "dateCreated": "2026-04-10",
+  "context": "2d",
+  "difficulty": "advanced",
+  "features": ["layoutsubtree", "drawElementImage", "onpaint", "requestPaint"],
+  "browserSupport": {
+    "chrome": true,
+    "firefox": false,
+    "safari": false
+  }
+}

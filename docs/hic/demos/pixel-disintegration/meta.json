@@ -1,0 +1,15 @@
+{
+  "title": "Pixel Disintegration",
+  "description": "An HTML profile card rendered into canvas, then broken into thousands of color-sampled particles on click. Particles drift outward with simple physics and reassemble on a second click. A Thanos snap built on getImageData.",
+  "tags": ["2d", "particles", "animation", "interactive", "visual"],
+  "author": "En Dash Consulting",
+  "dateCreated": "2026-04-10",
+  "context": "2d",
+  "difficulty": "advanced",
+  "features": ["layoutsubtree", "drawElementImage", "onpaint", "requestPaint"],
+  "browserSupport": {
+    "chrome": true,
+    "firefox": false,
+    "safari": false
+  }
+}

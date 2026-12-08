@@ -322,7 +322,7 @@ export class Wall {
         // fit used bounds into the window
         ctx.scale(k, k);
         ctx.translate(-bounds.x * cam.zoom, -bounds.y * cam.zoom);
-        this.drawBlocksRaw(mine);
+        this.drawBlocksRaw();
       } else {
         ctx.fillStyle = 'rgba(139,148,158,0.18)';
         ctx.font = `${Math.max(10, 11 * cam.zoom * 2)}px ui-monospace, monospace`;
@@ -346,10 +346,11 @@ export class Wall {
   }
 
   /** Draw all my blocks in interior-card space (already transformed). */
-  private drawBlocksRaw(_mine: boolean): void {
-    const blocks = [...this.index.queryRect(-1e6, -1e6, 2e6, 2e6)]
-      .filter((b) => b.homeId === myHome(this.homes).userId);
-    this.renderBlocks(blocks, true);
+  private drawBlocksRaw(): void {
+    // NOT a rect query: queryRect densely scans every cell in the rect,
+    // and "everything" is ~2.5e8 cells. Linear filter over the index.
+    const me = myHome(this.homes).userId;
+    this.renderBlocks(this.index.all().filter((b) => b.homeId === me), true);
   }
 
   private renderBlocks(
@@ -393,8 +394,13 @@ export class Wall {
 
   private drawInterior(view: { x: number; y: number; w: number; h: number }): void {
     const { ctx, cam } = this;
-    // faint boundless grid
-    const step = cam.zoom < 0.15 ? 5 : cam.zoom < 0.4 ? 2 : 1;
+    // faint boundless grid; step chosen so the line count stays bounded
+    // even at max zoom-out (lines scale with viewport/zoom otherwise).
+    const step = Math.max(
+      cam.zoom < 0.15 ? 5 : cam.zoom < 0.4 ? 2 : 1,
+      Math.ceil((view.w / CELL_W) / 160),
+      Math.ceil((view.h / CELL_H) / 160),
+    );
     ctx.lineWidth = 1;
     ctx.strokeStyle = 'rgba(139, 148, 158, 0.10)';
     const startX = Math.floor(view.x / (CELL_W * step)) * CELL_W * step;

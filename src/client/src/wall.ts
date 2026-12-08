@@ -352,16 +352,17 @@ export class Wall {
   }
 
   /**
-   * Grid with a fixed spacing on screen: one cell at normal scale,
-   * whatever the zoom. It scrolls with the wall, so it lines up with the
-   * cells at normal scale (zoom 1) and not at other zooms.
+   * Grid with fixed lines: one cell at normal scale, 162 x 100 px,
+   * centred in the viewport. It does not zoom or scroll with the wall,
+   * so it looks the same at every zoom and scroll position, and the
+   * cards move under it.
    */
   private drawGrid(): void {
     const { ctx, cam } = this;
-    // Screen position of the world origin, wrapped to one grid step. The
-    // JS % keeps the sign of its left operand, so wrap twice for >= 0.
-    const ox = (((cam.vw / 2 - cam.x * cam.zoom) % CELL_W) + CELL_W) % CELL_W;
-    const oy = (((cam.vh / 2 - cam.y * cam.zoom) % CELL_H) + CELL_H) % CELL_H;
+    // Offset of the first line from the top-left corner: the centre
+    // offset wrapped to one grid step.
+    const ox = (cam.vw / 2) % CELL_W;
+    const oy = (cam.vh / 2) % CELL_H;
 
     ctx.lineWidth = 1;
     ctx.strokeStyle = 'rgba(139, 148, 158, 0.10)';

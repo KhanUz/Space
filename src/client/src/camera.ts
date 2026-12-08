@@ -7,8 +7,8 @@ export interface Vec2 {
   y: number;
 }
 
-const MIN_ZOOM = 0.05;
-const MAX_ZOOM = 4;
+const MIN_ZOOM = 0.04;
+const MAX_ZOOM = 8;
 
 export class Camera {
   /** World position at the center of the viewport. */
@@ -23,10 +23,8 @@ export class Camera {
   locked = false;
 
   /**
-   * Zoom limits for the current space. When a wheel/pinch attempt goes
-   * beyond a limit, onLimitHit fires (repeatedly, guard upstream) —
-   * the wall uses this as the "keep zooming" gesture that switches
-   * between public and private.
+   * Zoom limits (hard clamps, same in both spaces — space switching is
+   * handled by SpaceGate, not by zoom bands).
    */
   minZoom = MIN_ZOOM;
   maxZoom = MAX_ZOOM;

@@ -4,53 +4,85 @@ import { Camera, MIN_ZOOM, MAX_ZOOM } from './camera';
 // layout, and a private wall the user edits. Shared friend or team
 // spaces can be added later as more destinations for Spaces.goTo().
 //
-// Zoom is free inside a space, and the zoom gesture is also the way
-// across:
+// Each space has an exit zoom: the private wall is left by zooming out
+// to `privateExitZoom`, the public wall by zooming in to `publicExitZoom`.
+// How the zoom gesture confirms the switch is the `confirm` setting:
 //
-//   private wall: zoom out to `privateExitZoom` and keep zooming -> public
-//   public wall:  zoom in  to `publicExitZoom`  and keep zooming -> private
+//   hold (default): zoom is free past the exit zoom. Staying past it
+//           while keeping zooming for `commitMs` switches.
+//   bounce: the exit zoom is a limit. Zooming into it stops there and
+//           bounces back into the space. Hitting it again within
+//           `repeatMs` switches.
 //
-// Keeping zooming is the verification. The switch happens only after
-// `commitMs` of continued zooming past the exit zoom; pausing longer than
-// ABANDON_MS cancels it. On arrival the camera is back at normal scale
-// (ENTRY_ZOOM) in the destination space.
+// On arrival the camera is back at normal scale (ENTRY_ZOOM).
 
 export type SpaceId = 'public' | 'private';
 
+/** How the zoom gesture confirms a switch; see the top of the file. */
+export type ConfirmStyle = 'bounce' | 'hold';
+
 export interface SpaceSettings {
-  /** In the private wall: zooming out to this zoom arms the switch to public. */
+  /** In the private wall: zooming out to this zoom reaches the limit (or arms the switch). */
   privateExitZoom: number;
-  /** In the public wall: zooming in to this zoom arms the switch to private. */
+  /** In the public wall: zooming in to this zoom reaches the limit (or arms the switch). */
   publicExitZoom: number;
-  /** Continued zooming past the exit zoom required before the switch happens (ms). */
+  confirm: ConfirmStyle;
+  /** 'hold' only: continued zooming past the exit zoom required before the switch happens (ms). */
   commitMs: number;
+  /** 'bounce' only: hitting the limit again within this time after a bounce switches (ms). */
+  repeatMs: number;
 }
 
 export const DEFAULTS: SpaceSettings = {
   privateExitZoom: 0.3,
   publicExitZoom: 2.5,
-  commitMs: 300,
+  confirm: 'hold',
+  commitMs: 150,
+  repeatMs: 1000,
 };
 
 /** Zoom every space is entered at: normal scale, one cell is 162x100 px. */
 export const ENTRY_ZOOM = 1;
 
-/** A pause in zooming longer than this cancels an armed switch (ms). */
+/** 'bounce': the zoom rebounds this fraction of the limit back into the space, over this long. */
+const BOUNCE_FACTOR = 1.25;
+const BOUNCE_MS = 240;
+
+/** 'hold': a pause in zooming longer than this cancels an armed switch (ms). */
 export const ABANDON_MS = 180;
 
-/** The camera settles at normal scale over this long after a switch (ms). */
+/** After a switch the camera starts this multiple of normal scale, then settles there. */
+const LANDING_FROM: Record<SpaceId, number> = { public: 1.28, private: 0.78 };
 const LANDING_MS = 280;
 
 const STORE_KEY = 'todaywall.spaces';
 
-/** Valid range for each setting. The exit zooms stay inside the camera's clamps. */
-const RANGES: Record<keyof SpaceSettings, [number, number]> = {
-  privateExitZoom: [MIN_ZOOM * 1.5, ENTRY_ZOOM],
-  publicExitZoom: [ENTRY_ZOOM * 1.2, MAX_ZOOM * 0.94],
+/**
+ * Saved settings carry this number. Settings saved without it, or with
+ * another one, are ignored: that is how changed defaults reach browsers
+ * that already saved the old ones.
+ */
+const STORE_VERSION = 1;
+
+/** Shape of the value in localStorage. */
+interface StoredSettings {
+  v: number;
+  settings: SpaceSettings;
+}
+
+type NumberSetting = 'privateExitZoom' | 'publicExitZoom' | 'commitMs' | 'repeatMs';
+
+/** Valid range for each numeric setting. */
+const RANGES: Record<NumberSetting, [number, number]> = {
+  // The exit zooms stay clear of where a landing starts (LANDING_FROM)
+  // and inside the camera's hard clamps.
+  privateExitZoom: [MIN_ZOOM * 1.5, 0.7],
+  publicExitZoom: [1.3, MAX_ZOOM * 0.94],
   commitMs: [80, 1000],
+  repeatMs: [300, 4000],
 };
 
-function resolve(key: keyof SpaceSettings, value: unknown): number {
+function resolveNumber(key: NumberSetting, value: unknown): number {
   if (typeof value !== 'number' || !Number.isFinite(value)) return DEFAULTS[key];
   const [min, max] = RANGES[key];
   return Math.min(max, Math.max(min, value));
@@ -59,16 +91,20 @@ function resolve(key: keyof SpaceSettings, value: unknown): number {
 /** Settings with every value validated; missing or invalid ones use the defaults. */
 export function resolveSettings(s: Partial<SpaceSettings> = {}): SpaceSettings {
   return {
-    privateExitZoom: resolve('privateExitZoom', s.privateExitZoom),
-    publicExitZoom: resolve('publicExitZoom', s.publicExitZoom),
-    commitMs: resolve('commitMs', s.commitMs),
+    privateExitZoom: resolveNumber('privateExitZoom', s.privateExitZoom),
+    publicExitZoom: resolveNumber('publicExitZoom', s.publicExitZoom),
+    confirm: s.confirm === 'hold' ? 'hold' : 'bounce',
+    commitMs: resolveNumber('commitMs', s.commitMs),
+    repeatMs: resolveNumber('repeatMs', s.repeatMs),
   };
 }
 
 export function loadSpaceSettings(): SpaceSettings {
   try {
     const raw = localStorage.getItem(STORE_KEY);
-    return resolveSettings(raw ? (JSON.parse(raw) as Partial<SpaceSettings>) : {});
+    const stored = raw ? (JSON.parse(raw) as Partial<StoredSettings> | null) : null;
+    if (stored?.v !== STORE_VERSION) return { ...DEFAULTS };
+    return resolveSettings(stored.settings);
   } catch {
     return { ...DEFAULTS };
   }
@@ -76,7 +112,7 @@ export function loadSpaceSettings(): SpaceSettings {
 
 function saveSpaceSettings(s: SpaceSettings): void {
   try {
-    localStorage.setItem(STORE_KEY, JSON.stringify(s));
+    localStorage.setItem(STORE_KEY, JSON.stringify({ v: STORE_VERSION, settings: s }));
   } catch {
     /* private mode or quota: the settings just don't persist */
   }
@@ -85,13 +121,16 @@ function saveSpaceSettings(s: SpaceSettings): void {
 export class Spaces {
   current: SpaceId = 'public';
 
-  /** 0..1: how far an armed switch is from happening. 0 when none is armed. */
+  /** 'hold' only: 0..1, how far an armed switch is from happening. 0 when none is armed. */
   progress = 0;
 
   private values: SpaceSettings;
+  /** 'hold' only: the space an armed switch would go to. */
   private armed: SpaceId | null = null;
   private armedAt = 0;
   private lastZoomAt = 0;
+  /** 'bounce' only: when the limit was last hit. */
+  private bouncedAt = -Infinity;
   /** Where the camera was last centred in each space. Zoom is not kept. */
   private centres: Record<SpaceId, { x: number; y: number }> = {
     public: { x: 0, y: 0 },
@@ -104,28 +143,92 @@ export class Spaces {
     settings: SpaceSettings = loadSpaceSettings(),
   ) {
     this.values = settings;
+    this.applyZoomLimits();
   }
 
   get settings(): SpaceSettings {
     return this.values;
   }
 
-  /** Change settings (validated and persisted). An armed switch is cancelled. */
+  /** Change settings (validated and persisted). A pending switch is cancelled. */
   apply(patch: Partial<SpaceSettings>): void {
     this.values = resolveSettings({ ...this.values, ...patch });
     saveSpaceSettings(this.values);
     this.cancel();
+    this.applyZoomLimits();
+  }
+
+  /** The exit zoom of a space: its lowest (private) or highest (public) zoom with 'bounce'. */
+  exitZoom(space: SpaceId = this.current): number {
+    return space === 'private' ? this.values.privateExitZoom : this.values.publicExitZoom;
+  }
+
+  /** The user zoomed with the wheel or a pinch, after the zoom was applied. */
+  userZoom(dir: 'in' | 'out'): void {
+    if (this.values.confirm === 'bounce') this.bounceZoom(dir);
+    else this.holdZoom(dir);
+  }
+
+  /** Call every frame. 'hold' only: cancels an armed switch once the zooming has stopped. */
+  tick(): void {
+    if (this.armed && performance.now() - this.lastZoomAt > ABANDON_MS) this.cancel();
+  }
+
+  /** Switch now: the confirmed zoom gesture, or a button. */
+  goTo(space: SpaceId): void {
+    if (space === this.current) return;
+    this.cancel();
+    this.centres[this.current] = { x: this.cam.x, y: this.cam.y };
+    this.current = space;
+    this.applyZoomLimits();
+
+    // Carry the gesture's motion into the new space, then settle at
+    // normal scale: zooming in lands small and grows, zooming out lands
+    // large and shrinks.
+    const { x, y } = this.centres[space];
+    const from = Math.min(
+      this.cam.maxZoom,
+      Math.max(this.cam.minZoom, ENTRY_ZOOM * LANDING_FROM[space]),
+    );
+    this.cam.jumpTo(x, y, from);
+    this.cam.flyTo(x, y, ENTRY_ZOOM, LANDING_MS);
+    this.onChange();
   }
 
   /**
-   * The user zoomed with the wheel or a pinch. Zooming in the direction
-   * that leaves the current space, while already past its exit zoom,
-   * arms the switch. Staying past the exit zoom for `commitMs` commits
-   * it; zooming back or stopping cancels it.
+   * 'bounce' style. The camera cannot zoom past the exit zoom, so a zoom
+   * towards it that ends exactly on the exit zoom hit the limit. The
+   * first hit bounces back into the space; a second hit within
+   * `repeatMs` switches.
    */
-  userZoom(dir: 'in' | 'out'): void {
+  private bounceZoom(dir: 'in' | 'out'): void {
+    const towardsLimit = this.current === 'private' ? 'out' : 'in';
+    if (dir !== towardsLimit || this.cam.zoom !== this.exitZoom()) return;
+
+    const now = performance.now();
+    if (now - this.bouncedAt <= this.values.repeatMs) {
+      this.goTo(this.current === 'private' ? 'public' : 'private');
+      return;
+    }
+    this.bouncedAt = now;
+
+    const limit = this.exitZoom();
+    const back = this.current === 'private' ? limit * BOUNCE_FACTOR : limit / BOUNCE_FACTOR;
+    this.cam.flyTo(this.cam.x, this.cam.y, back, BOUNCE_MS);
+  }
+
+  /**
+   * 'hold' style. Zooming in the direction that leaves the current
+   * space, while already past its exit zoom, arms the switch. Staying
+   * past the exit zoom for `commitMs` commits it; zooming back or
+   * stopping cancels it.
+   */
+  private holdZoom(dir: 'in' | 'out'): void {
     const leaves = this.current === 'private' ? 'out' : 'in';
-    if (dir !== leaves || !this.pastExitZoom()) {
+    const past = this.current === 'private'
+      ? this.cam.zoom <= this.values.privateExitZoom
+      : this.cam.zoom >= this.values.publicExitZoom;
+    if (dir !== leaves || !past) {
       this.cancel();
       return;
     }
@@ -140,36 +243,27 @@ export class Spaces {
     if (target && this.progress >= 1) this.goTo(target);
   }
 
-  /** Call every frame: cancels an armed switch once the zooming has stopped. */
-  tick(): void {
-    if (this.armed && performance.now() - this.lastZoomAt > ABANDON_MS) this.cancel();
-  }
-
-  /** Switch now: the committed zoom gesture, or a button. */
-  goTo(space: SpaceId): void {
-    if (space === this.current) return;
-    this.cancel();
-    this.centres[this.current] = { x: this.cam.x, y: this.cam.y };
-    this.current = space;
-
-    // Carry the gesture's motion into the new space, then settle at
-    // normal scale: zooming in lands small and grows, zooming out lands
-    // large and shrinks.
-    const { x, y } = this.centres[space];
-    const from = space === 'private' ? ENTRY_ZOOM * 0.78 : ENTRY_ZOOM * 1.28;
-    this.cam.jumpTo(x, y, from);
-    this.cam.flyTo(x, y, ENTRY_ZOOM, LANDING_MS);
-    this.onChange();
-  }
-
-  private pastExitZoom(): boolean {
-    return this.current === 'private'
-      ? this.cam.zoom <= this.values.privateExitZoom
-      : this.cam.zoom >= this.values.publicExitZoom;
+  /**
+   * Give the camera its zoom limits. With 'bounce' the exit zoom of the
+   * current space is a limit; with 'hold' zoom is free up to the camera's
+   * hard clamps. A zoom outside the new limits is pulled back inside.
+   */
+  private applyZoomLimits(): void {
+    const wall = this.values.confirm === 'bounce';
+    this.cam.minZoom =
+      wall && this.current === 'private' ? this.values.privateExitZoom : MIN_ZOOM;
+    this.cam.maxZoom =
+      wall && this.current === 'public' ? this.values.publicExitZoom : MAX_ZOOM;
+    const z = this.cam.zoom;
+    if (z < this.cam.minZoom || z > this.cam.maxZoom) {
+      const inside = Math.min(this.cam.maxZoom, Math.max(this.cam.minZoom, z));
+      this.cam.jumpTo(this.cam.x, this.cam.y, inside);
+    }
   }
 
   private cancel(): void {
     this.armed = null;
     this.progress = 0;
+    this.bouncedAt = -Infinity;
   }
 }

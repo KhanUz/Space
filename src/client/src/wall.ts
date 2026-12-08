@@ -219,17 +219,23 @@ export class Wall {
       <div style="margin-top:8px;border-top:1px solid #21262d;padding-top:6px">
         <b>switch thresholds</b>
       </div>
-      ${slider('hud-out', 'my wall → public at zoom ≤', 6, 100, 1)}
-      ${slider('hud-in', 'public → my wall at zoom ≥', 120, 750, 1)}
-      ${slider('hud-hold', 'keep zooming for', 80, 1000, 20)}
-      <div style="margin-top:6px;color:#6e7681">
-        zoom past the threshold and keep zooming to switch</div>`;
+      ${slider('hud-out', 'my wall → public at zoom ≤', 6, 70, 1)}
+      ${slider('hud-in', 'public → my wall at zoom ≥', 130, 750, 1)}
+      <div style="margin-top:6px">confirm the switch:
+        <span style="display:inline-flex;gap:6px">
+          <button id="hud-bounce">bounce</button>
+          <button id="hud-hold">hold</button>
+        </span>
+      </div>
+      <div id="hud-row-repeat">${slider('hud-repeat', 'hit the limit again within', 300, 4000, 100)}</div>
+      <div id="hud-row-commit">${slider('hud-commit', 'keep zooming for', 80, 1000, 10)}</div>
+      <div id="hud-hint" style="margin-top:6px;color:#6e7681"></div>`;
     document.body.appendChild(wrap);
 
     const $ = (id: string) => document.getElementById(id) as HTMLElement;
     const bind = (
       id: string,
-      key: 'privateExitZoom' | 'publicExitZoom' | 'commitMs',
+      key: 'privateExitZoom' | 'publicExitZoom' | 'commitMs' | 'repeatMs',
       scale: number,
       format: (v: number) => string,
     ) => {
@@ -247,7 +253,29 @@ export class Wall {
     };
     bind('hud-out', 'privateExitZoom', 100, (v) => v.toFixed(2));
     bind('hud-in', 'publicExitZoom', 100, (v) => v.toFixed(2));
-    bind('hud-hold', 'commitMs', 1, (v) => `${Math.round(v)} ms`);
+    bind('hud-repeat', 'repeatMs', 1, (v) => `${Math.round(v)} ms`);
+    bind('hud-commit', 'commitMs', 1, (v) => `${Math.round(v)} ms`);
+
+    // Show the timing slider and hint of the active confirmation style.
+    const showConfirm = () => {
+      const bounce = this.spaces.settings.confirm === 'bounce';
+      $('hud-row-repeat').hidden = !bounce;
+      $('hud-row-commit').hidden = bounce;
+      $('hud-bounce').style.fontWeight = bounce ? '700' : '400';
+      $('hud-hold').style.fontWeight = bounce ? '400' : '700';
+      $('hud-hint').textContent = bounce
+        ? 'zooming into the limit bounces back; hit it twice to switch'
+        : 'zoom past the threshold and keep zooming to switch';
+    };
+    $('hud-bounce').addEventListener('click', () => {
+      this.spaces.apply({ confirm: 'bounce' });
+      showConfirm();
+    });
+    $('hud-hold').addEventListener('click', () => {
+      this.spaces.apply({ confirm: 'hold' });
+      showConfirm();
+    });
+    showConfirm();
 
     $('hud-public').addEventListener('click', () => this.spaces.goTo('public'));
     $('hud-private').addEventListener('click', () => this.spaces.goTo('private'));
@@ -261,12 +289,16 @@ export class Wall {
     const s = this.spaces;
     setText('hud-space', s.current);
     setText('hud-zoom', this.cam.zoom.toFixed(2));
-    setText(
-      'hud-exit',
-      s.current === 'private'
-        ? `switches to public at zoom ≤ ${s.settings.privateExitZoom.toFixed(2)}`
-        : `switches to my wall at zoom ≥ ${s.settings.publicExitZoom.toFixed(2)}`,
-    );
+    const exit = s.exitZoom().toFixed(2);
+    if (s.settings.confirm === 'bounce') {
+      setText('hud-exit', s.current === 'private'
+        ? `limit: zoom ≤ ${exit}`
+        : `limit: zoom ≥ ${exit}`);
+    } else {
+      setText('hud-exit', s.current === 'private'
+        ? `switches to public below ${exit}`
+        : `switches to my wall above ${exit}`);
+    }
   }
 
   // ---- loop ----

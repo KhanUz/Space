@@ -260,13 +260,13 @@ export class Wall {
     const cellPx = cellScreenSize(this.cam);
     const markers = cellPx < MARKER_PX;
 
-    this.drawHomes(view, markers);
+    this.drawHomes(markers);
     if (!markers) this.drawGrid();
     this.drawCards(view, markers);
     this.drawContextBadge();
   }
 
-  private drawHomes(view: { x: number; y: number; w: number; h: number }, markers: boolean): void {
+  private drawHomes(markers: boolean): void {
     const { ctx, cam } = this;
     const me = myHome(this.homes);
     for (const h of this.homes) {

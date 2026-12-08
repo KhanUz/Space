@@ -7,8 +7,9 @@ export interface Vec2 {
   y: number;
 }
 
-const MIN_ZOOM = 0.04;
-const MAX_ZOOM = 8;
+/** Hard zoom clamps, the same in every space. */
+export const MIN_ZOOM = 0.04;
+export const MAX_ZOOM = 8;
 
 export class Camera {
   /** World position at the center of the viewport. */
@@ -22,13 +23,15 @@ export class Camera {
    */
   locked = false;
 
-  /**
-   * Zoom limits (hard clamps, same in both spaces — space switching is
-   * handled by SpaceGate, not by zoom bands).
-   */
   minZoom = MIN_ZOOM;
   maxZoom = MAX_ZOOM;
-  onLimitHit: ((dir: 'in' | 'out') => void) | null = null;
+
+  /**
+   * The user zoomed with the wheel or a pinch, after the zoom is applied.
+   * Programmatic moves (flyTo, jumpTo) do not fire it, so an animation
+   * can never be mistaken for the zoom gesture that switches spaces.
+   */
+  onUserZoom: ((dir: 'in' | 'out') => void) | null = null;
 
   private vx = 0;
   private vy = 0;
@@ -77,20 +80,14 @@ export class Camera {
 
   /** Zoom keeping the world point under the cursor stationary. */
   zoomAt(sx: number, sy: number, factor: number): void {
-    const target = this.zoom * factor;
-    const dir: 'in' | 'out' = factor > 1 ? 'in' : 'out';
-    const clamped = Math.min(this.maxZoom, Math.max(this.minZoom, target));
-    if (target !== clamped) {
-      // Attempted beyond this space's range — signal the wall to swap
-      // spaces instead of just silently sticking.
-      this.onLimitHit?.(dir);
-    }
+    const dir: 'in' | 'out' | null = factor > 1 ? 'in' : factor < 1 ? 'out' : null;
     const before = this.screenToWorld(sx, sy);
-    this.zoom = clamped;
+    this.zoom = Math.min(this.maxZoom, Math.max(this.minZoom, this.zoom * factor));
     const after = this.screenToWorld(sx, sy);
     this.x += before.x - after.x;
     this.y += before.y - after.y;
     this.onChange();
+    if (dir) this.onUserZoom?.(dir);
   }
 
   /** Animated flight to center on a world point at a target zoom. */

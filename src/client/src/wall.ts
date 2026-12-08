@@ -1,98 +1,72 @@
 import { Camera } from './camera';
 import { SpatialIndex, cellAt, type Entity } from './spatial';
 import { CELL_W, CELL_H } from '../../shared/coords';
+import { Spaces } from './spaces';
 import {
-  HOME_SIZE, spiralHome, myHome, plateCenter, plateInterior,
-  interiorBounds, overviewZoom, enterZoom, type HomeRegion,
-} from './world';
-import { Planes } from './planes';
-import {
-  loadPrivateLayout, savePrivateLayout, moveCard, resizeCard,
+  publicLayout, loadPrivateLayout, savePrivateLayout, moveCard, resizeCard,
   type LayoutCard,
 } from './layouts';
 
-// One map plane + unbounded home interiors ("bigger on the inside").
-// The map shows home plates with live interior previews; zooming into
-// your own plate (keep zooming until it overflows) enters the interior,
-// where the private grid has no size limit. Zoom out inside until your
-// used bounds fit small, and you pop back to the map.
+// Two separate walls on one canvas: a public wall with an admin-set
+// layout, and a private wall the user edits. Spaces decides which one is
+// shown (see spaces.ts); this class draws and edits the active one.
 
+/** A layout card as drawn on the canvas. */
 interface Block extends Entity {
   label: string;
   kind: LayoutCard['kind'];
   wCells: number;
   hCells: number;
-  homeId: string; // 'map' for public cards, or userId
 }
+
+/** Largest card span in cells; keep in step with resizeCard(). */
+const MAX_SPAN_X = 4;
+const MAX_SPAN_Y = 3;
 
 const KIND_HUE: Record<LayoutCard['kind'], number> = {
   news: 210, event: 280, comment: 60, note: 150, photo: 0, widget: 180,
 };
 
+/** Dark fade over the cut to another space, so the switch is not abrupt (ms). */
+const FADE_MS = 260;
+
 export class Wall {
   private ctx: CanvasRenderingContext2D;
   private cam: Camera;
-  private homes: HomeRegion[];
-  private planes: Planes;
+  private spaces: Spaces;
   private index = new SpatialIndex<Block>();
+  /** Same cards as the index, for hit tests that span more than one cell. */
+  private blocks: Block[] = [];
   private privateCards: LayoutCard[];
-  private publicCards: LayoutCard[];
   private hover: string | null = null;
   private dragging: { id: string; offCx: number; offCy: number } | null = null;
   private dirty = true;
-  private hud: HTMLElement;
+  private fade = 0;
+  private lastFrame = 0;
+  private lastProgress = 0;
   private dpr = 1;
 
   constructor(
     private canvas: HTMLCanvasElement,
-    hud: HTMLElement,
+    private hud: HTMLElement,
   ) {
     const ctx = canvas.getContext('2d');
     if (!ctx) throw new Error('2D context unavailable');
     this.ctx = ctx;
     this.hud = hud;
     this.cam = new Camera(canvas, () => {
-      this.planes.update();
       this.dirty = true;
     });
-
-    // Demo world (backend replaces in M1).
-    this.homes = [
-      { userId: 'me', displayName: 'You', size: HOME_SIZE, ...spiralHome(0) },
-      { userId: 'alice', displayName: 'Alice', size: HOME_SIZE, ...spiralHome(1) },
-      { userId: 'bob', displayName: 'Bob', size: HOME_SIZE, ...spiralHome(2) },
-    ];
+    this.spaces = new Spaces(this.cam, () => this.onSpaceChange());
+    this.cam.onUserZoom = (dir) => this.spaces.userZoom(dir);
     this.privateCards = loadPrivateLayout();
-    this.publicCards = [
-      { id: 'pub-0', kind: 'news', label: 'news', cx: -12, cy: -1, wCells: 2, hCells: 1 },
-      { id: 'pub-1', kind: 'event', label: 'event', cx: -12, cy: 1, wCells: 1, hCells: 1 },
-      { id: 'pub-2', kind: 'comment', label: 'glhf', cx: -12, cy: 2, wCells: 1, hCells: 1 },
-      { id: 'pub-3', kind: 'news', label: 'news', cx: 10, cy: -2, wCells: 2, hCells: 1 },
-      { id: 'pub-4', kind: 'comment', label: 'hi', cx: 10, cy: 0, wCells: 1, hCells: 1 },
-    ];
-
-    this.planes = new Planes(
-      this.cam,
-      this.homes,
-      (id) => (id === myHome(this.homes).userId ? this.privateCards : []),
-      (plane) => {
-        this.dirty = true;
-        this.hud.textContent = `plane ${plane}`;
-      },
-    );
-    this.cam.onLimitHit = (dir) => this.planes.zoomIntent(dir);
 
     this.rebuildIndex();
     this.attachResize();
     this.attachPointer();
     this.buildHud();
 
-    // Boot: overview of the map.
-    const me = myHome(this.homes);
-    this.cam.x = plateCenter(me).x;
-    this.cam.y = plateCenter(me).y;
-    this.cam.zoom = overviewZoom(this.homes, this.cam);
-
+    this.lastFrame = performance.now();
     this.loop = this.loop.bind(this);
     requestAnimationFrame(this.loop);
   }
@@ -100,21 +74,24 @@ export class Wall {
   // ---- data ----
 
   private rebuildIndex(): void {
+    const cards =
+      this.spaces.current === 'private' ? this.privateCards : publicLayout();
     this.index = new SpatialIndex<Block>();
-    const me = myHome(this.homes).userId;
-    for (const c of this.privateCards) {
-      this.index.insert({
-        id: c.id, cx: c.cx, cy: c.cy, label: c.label, kind: c.kind,
-        wCells: c.wCells, hCells: c.hCells, homeId: me,
-      });
-    }
-    for (const c of this.publicCards) {
-      this.index.insert({
-        id: c.id, cx: c.cx, cy: c.cy, label: c.label, kind: c.kind,
-        wCells: c.wCells, hCells: c.hCells, homeId: 'map',
-      });
-    }
+    this.blocks = cards.map((c) => ({
+      id: c.id, cx: c.cx, cy: c.cy, label: c.label, kind: c.kind,
+      wCells: c.wCells, hCells: c.hCells,
+    }));
+    for (const b of this.blocks) this.index.insert(b);
     this.dirty = true;
+  }
+
+  private onSpaceChange(): void {
+    this.dragging = null;
+    this.cam.locked = false;
+    this.hover = null;
+    this.canvas.style.cursor = 'default';
+    this.fade = 1;
+    this.rebuildIndex();
   }
 
   // ---- sizing ----
@@ -131,50 +108,56 @@ export class Wall {
     fit();
   }
 
-  // ---- pointer ----
+  // ---- pointer: hover, and drag or grow cards in the private wall ----
 
   private attachPointer(): void {
     const el = this.canvas;
-    const me = () => myHome(this.homes).userId;
 
     const cellOf = (ev: { clientX: number; clientY: number }) => {
       const rect = el.getBoundingClientRect();
       const w = this.cam.screenToWorld(ev.clientX - rect.left, ev.clientY - rect.top);
       return cellAt(w.x, w.y);
     };
-    const cardAt = (cx: number, cy: number): Block | null =>
-      this.index.inCell(cx, cy)[0] ?? null;
+    const blockAt = (c: { x: number; y: number }): Block | null =>
+      this.blocks.find(
+        (b) =>
+          c.x >= b.cx && c.x < b.cx + b.wCells &&
+          c.y >= b.cy && c.y < b.cy + b.hCells,
+      ) ?? null;
 
     el.addEventListener('pointermove', (e) => {
       if (this.dragging) {
         const c = cellOf(e);
-        const moved = moveCard(this.privateCards, this.dragging.id, c.x - this.dragging.offCx, c.y - this.dragging.offCy);
-        if (moved !== this.privateCards) {
-          this.privateCards = moved;
-          savePrivateLayout(this.privateCards);
+        const next = moveCard(
+          this.privateCards, this.dragging.id,
+          c.x - this.dragging.offCx, c.y - this.dragging.offCy,
+        );
+        if (next !== this.privateCards) {
+          this.privateCards = next;
+          savePrivateLayout(next);
           this.rebuildIndex();
         }
         return;
       }
-      if (e.buttons !== 0) return;
-      const c = cellOf(e);
-      const block = cardAt(c.x, c.y);
+      if (e.buttons !== 0) return; // panning
+      const block = blockAt(cellOf(e));
       const id = block?.id ?? null;
       if (id !== this.hover) {
         this.hover = id;
         this.dirty = true;
-        el.style.cursor = block?.homeId === me() ? 'grab' : block ? 'pointer' : 'default';
+        el.style.cursor = block
+          ? (this.spaces.current === 'private' ? 'grab' : 'pointer')
+          : 'default';
       }
     });
 
     el.addEventListener('pointerdown', (e) => {
-      if (this.planes.current !== 'map' && this.planes.homeId !== me()) return;
+      if (this.spaces.current !== 'private' || e.button !== 0) return;
       const c = cellOf(e);
-      const block = cardAt(c.x, c.y);
+      const block = blockAt(c);
       if (!block) return;
-      if (block.homeId !== me()) return;
       this.dragging = { id: block.id, offCx: c.x - block.cx, offCy: c.y - block.cy };
-      this.cam.locked = true;
+      this.cam.locked = true; // the card moves, not the camera
       el.setPointerCapture(e.pointerId);
     });
 
@@ -188,22 +171,24 @@ export class Wall {
     el.addEventListener('pointerup', endDrag);
     el.addEventListener('pointercancel', endDrag);
 
+    // Double-click grows a card by one cell each way.
     el.addEventListener('dblclick', (e) => {
-      if (this.planes.current === 'map') return;
-      const c = cellOf(e);
-      const block = cardAt(c.x, c.y);
-      if (!block || block.homeId !== me()) return;
-      this.privateCards = resizeCard(this.privateCards, block.id, block.wCells + 1, block.hCells + 1);
+      if (this.spaces.current !== 'private') return;
+      const block = blockAt(cellOf(e));
+      if (!block) return;
+      this.privateCards = resizeCard(
+        this.privateCards, block.id, block.wCells + 1, block.hCells + 1,
+      );
       savePrivateLayout(this.privateCards);
       this.rebuildIndex();
     });
 
     el.addEventListener('click', (e) => {
       const c = cellOf(e);
-      const block = cardAt(c.x, c.y);
+      const block = blockAt(c);
       this.hud.textContent =
-        `${this.planes.current}\ncell (${c.x}, ${c.y}) ` +
-        (block ? `· ${block.kind}/${block.homeId}` : '');
+        `${this.spaces.current} wall\ncell (${c.x}, ${c.y})\n` +
+        (block ? `${block.label} ${block.wCells}x${block.hCells}` : 'empty');
     });
   }
 
@@ -216,38 +201,92 @@ export class Wall {
       'position: fixed', 'right: 12px', 'top: 12px', 'z-index: 11',
       'font: 12px/1.7 ui-monospace, monospace', 'color: #8b949e',
       'background: rgba(13,17,23,0.85)', 'border: 1px solid #21262d',
-      'border-radius: 8px', 'padding: 10px 12px', 'min-width: 210px',
+      'border-radius: 8px', 'padding: 10px 12px', 'min-width: 230px',
     ].join(';');
+
+    const slider = (id: string, label: string, min: number, max: number, step: number) => `
+      <label style="display:block;margin-top:4px">${label} <span id="${id}-value"></span>
+        <input id="${id}" type="range" min="${min}" max="${max}" step="${step}" style="width:100%">
+      </label>`;
+
     wrap.innerHTML = `
-      <div>plane: <b id="hud-plane">map</b> · zoom <span id="hud-zoom"></span></div>
+      <div>space: <b id="hud-space">public</b> · zoom <span id="hud-zoom"></span></div>
+      <div id="hud-exit" style="color:#6e7681"></div>
       <div style="margin-top:6px;display:flex;gap:6px">
-        <button id="hud-overview" style="flex:1">map</button>
-        <button id="hud-home" style="flex:1">my interior</button>
+        <button id="hud-public" style="flex:1">public</button>
+        <button id="hud-private" style="flex:1">my wall</button>
       </div>
-      <div id="hud-hint" style="margin-top:6px;color:#6e7681">
-        map: keep zooming into your plate to enter<br>
-        interior: keep zooming out to exit<br>
-        drag/dlbclick cards in your interior</div>`;
+      <div style="margin-top:8px;border-top:1px solid #21262d;padding-top:6px">
+        <b>switch thresholds</b>
+      </div>
+      ${slider('hud-out', 'my wall → public at zoom ≤', 6, 100, 1)}
+      ${slider('hud-in', 'public → my wall at zoom ≥', 120, 750, 1)}
+      ${slider('hud-hold', 'keep zooming for', 80, 1000, 20)}
+      <div style="margin-top:6px;color:#6e7681">
+        zoom past the threshold and keep zooming to switch</div>`;
     document.body.appendChild(wrap);
 
     const $ = (id: string) => document.getElementById(id) as HTMLElement;
-    $('hud-overview').addEventListener('click', () => this.planes.flyMap());
-    $('hud-home').addEventListener('click', () => this.planes.flyHome(myHome(this.homes)));
+    const bind = (
+      id: string,
+      key: 'privateExitZoom' | 'publicExitZoom' | 'commitMs',
+      scale: number,
+      format: (v: number) => string,
+    ) => {
+      const input = $(id) as HTMLInputElement;
+      const label = $(`${id}-value`);
+      const show = (v: number) => {
+        input.value = String(Math.round(v * scale));
+        label.textContent = format(v);
+      };
+      show(this.spaces.settings[key]);
+      input.addEventListener('input', () => {
+        this.spaces.apply({ [key]: Number(input.value) / scale });
+        show(this.spaces.settings[key]);
+      });
+    };
+    bind('hud-out', 'privateExitZoom', 100, (v) => v.toFixed(2));
+    bind('hud-in', 'publicExitZoom', 100, (v) => v.toFixed(2));
+    bind('hud-hold', 'commitMs', 1, (v) => `${Math.round(v)} ms`);
+
+    $('hud-public').addEventListener('click', () => this.spaces.goTo('public'));
+    $('hud-private').addEventListener('click', () => this.spaces.goTo('private'));
   }
 
   private updateHudLive(): void {
-    const planeEl = document.getElementById('hud-plane');
-    const zoomEl = document.getElementById('hud-zoom');
-    if (planeEl) planeEl.textContent = this.planes.current;
-    if (zoomEl) zoomEl.textContent = this.cam.zoom.toFixed(2);
+    const setText = (id: string, text: string) => {
+      const el = document.getElementById(id);
+      if (el && el.textContent !== text) el.textContent = text;
+    };
+    const s = this.spaces;
+    setText('hud-space', s.current);
+    setText('hud-zoom', this.cam.zoom.toFixed(2));
+    setText(
+      'hud-exit',
+      s.current === 'private'
+        ? `switches to public at zoom ≤ ${s.settings.privateExitZoom.toFixed(2)}`
+        : `switches to my wall at zoom ≥ ${s.settings.publicExitZoom.toFixed(2)}`,
+    );
   }
 
   // ---- loop ----
 
-  private loop(): void {
-    this.planes.tick();
+  private loop(now: number): void {
+    const dt = Math.min(100, now - this.lastFrame);
+    this.lastFrame = now;
+
+    this.spaces.tick();
+    if (this.spaces.progress !== this.lastProgress) {
+      this.lastProgress = this.spaces.progress;
+      this.dirty = true; // also clears the ring when a switch is cancelled
+    }
+    if (this.fade > 0) {
+      this.fade = Math.max(0, this.fade - dt / FADE_MS);
+      this.dirty = true;
+    }
+
     this.updateHudLive();
-    if (this.dirty || this.planes.progress > 0) {
+    if (this.dirty) {
       this.draw();
       this.dirty = false;
     }
@@ -261,186 +300,129 @@ export class Wall {
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     ctx.clearRect(0, 0, canvas.clientWidth, canvas.clientHeight);
 
+    this.drawTint();
+    this.drawGrid();
+    this.drawCards();
+    this.drawSwitchRing();
+    if (this.fade > 0) {
+      ctx.fillStyle = `rgba(13, 17, 23, ${this.fade})`;
+      ctx.fillRect(0, 0, cam.vw, cam.vh);
+    }
+  }
+
+  /** The public wall reads cool; the private wall reads warm. */
+  private drawTint(): void {
+    const { ctx, cam } = this;
+    ctx.fillStyle = this.spaces.current === 'private'
+      ? 'rgba(255, 190, 110, 0.035)'
+      : 'rgba(88, 166, 255, 0.035)';
+    ctx.fillRect(0, 0, cam.vw, cam.vh);
+  }
+
+  private drawGrid(): void {
+    const { ctx, cam } = this;
     const tl = cam.screenToWorld(0, 0);
     const br = cam.screenToWorld(cam.vw, cam.vh);
-    const view = { x: tl.x, y: tl.y, w: br.x - tl.x, h: br.y - tl.y };
+    // Keep lines about 48 px apart, so the line count stays bounded when
+    // zoomed far out.
+    const step = Math.max(1, Math.ceil(48 / (CELL_H * cam.zoom)));
+    const dx = CELL_W * step;
+    const dy = CELL_H * step;
 
-    if (this.planes.current === 'map') {
-      this.drawMap(view);
-    } else {
-      this.drawInterior(view);
-    }
-    this.drawSwitchMeter();
-  }
-
-  // ---- map plane ----
-
-  private drawMap(view: { x: number; y: number; w: number; h: number }): void {
-    const { ctx, cam } = this;
-    const me = myHome(this.homes).userId;
-
-    // public cards
-    this.drawBlocks(view, 'map');
-
-    // home plates with interior previews
-    for (const h of this.homes) {
-      const x = h.cx * CELL_W, y = h.cy * CELL_H;
-      const w = h.size * CELL_W, hh = h.size * CELL_H;
-      const p = cam.worldToScreen(x, y);
-      const sw = w * cam.zoom, sh = hh * cam.zoom;
-      if (p.x + sw < 0 || p.y + sh < 0 || p.x > cam.vw || p.y > cam.vh) continue;
-
-      const mine = h.userId === me;
-      const enterZ = enterZoom(cam, h);
-      const armed = mine && cam.zoom > enterZ * 0.75; // approaching enter
-
-      // plate
-      ctx.fillStyle = mine ? 'rgba(255,190,110,0.12)' : 'rgba(88,166,255,0.08)';
-      ctx.strokeStyle = mine
-        ? `rgba(255,190,110,${armed ? 1 : 0.8})`
-        : 'rgba(88,166,255,0.55)';
-      ctx.lineWidth = armed ? 3 : 1.5;
-      ctx.beginPath();
-      ctx.roundRect(p.x, p.y, sw, sh, 10 * cam.zoom);
-      ctx.fill();
-      ctx.stroke();
-
-      // interior preview: draw my cards clipped to the plate interior
-      const interior = plateInterior(h);
-      const ip = cam.worldToScreen(interior.x, interior.y);
-      const iw = interior.w * cam.zoom, ih = interior.h * cam.zoom;
-      ctx.save();
-      ctx.beginPath();
-      ctx.roundRect(ip.x, ip.y, iw, ih, 6 * cam.zoom);
-      ctx.clip();
-      if (mine) {
-        // mini-render my cards into the window (same index data)
-        ctx.translate(ip.x, ip.y);
-        const bounds = interiorBounds(this.privateCards);
-        const kx = iw / bounds.w, ky = ih / bounds.h;
-        const k = Math.min(kx, ky);
-        // fit used bounds into the window
-        ctx.scale(k, k);
-        ctx.translate(-bounds.x * cam.zoom, -bounds.y * cam.zoom);
-        this.drawBlocksRaw();
-      } else {
-        ctx.fillStyle = 'rgba(139,148,158,0.18)';
-        ctx.font = `${Math.max(10, 11 * cam.zoom * 2)}px ui-monospace, monospace`;
-        ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-        ctx.fillText(h.displayName, ip.x + iw / 2, ip.y + ih / 2);
-      }
-      ctx.restore();
-
-      // label
-      ctx.fillStyle = 'rgba(230,237,243,0.9)';
-      ctx.font = `${Math.max(11, 12 * cam.zoom * 2)}px ui-monospace, monospace`;
-      ctx.textAlign = 'left'; ctx.textBaseline = 'top';
-      ctx.fillText(h.displayName, p.x + 8, p.y + 6);
-    }
-  }
-
-  /** Draw block rects from the index (used by both planes). */
-  private drawBlocks(view: { x: number; y: number; w: number; h: number }, homeId: string): void {
-    const blocks = this.index.queryRect(view.x - 100, view.y - 100, view.w + 200, view.h + 200);
-    this.renderBlocks(blocks.filter((b) => b.homeId === homeId), false);
-  }
-
-  /** Draw all my blocks in interior-card space (already transformed). */
-  private drawBlocksRaw(): void {
-    // NOT a rect query: queryRect densely scans every cell in the rect,
-    // and "everything" is ~2.5e8 cells. Linear filter over the index.
-    const me = myHome(this.homes).userId;
-    this.renderBlocks(this.index.all().filter((b) => b.homeId === me), true);
-  }
-
-  private renderBlocks(
-    blocks: Block[],
-    interiorSpace: boolean,
-  ): void {
-    const { ctx, cam } = this;
-    const me = myHome(this.homes).userId;
-    for (const b of blocks) {
-      const wx = b.cx * CELL_W, wy = b.cy * CELL_H;
-      const w = b.wCells * CELL_W, h = b.hCells * CELL_H;
-      const p = cam.worldToScreen(wx, wy);
-      const sw = w * cam.zoom, sh = h * cam.zoom;
-      if (!interiorSpace && (p.x + sw < 0 || p.y + sh < 0 || p.x > cam.vw || p.y > cam.vh)) continue;
-
-      const hovered = b.id === this.hover;
-      const mine = b.homeId === me;
-      const hue = KIND_HUE[b.kind];
-      const pad = 3 * (interiorSpace ? cam.zoom : cam.zoom);
-
-      ctx.fillStyle = `hsl(${hue} 45% ${hovered ? 38 : mine ? 32 : 26}%)`;
-      ctx.strokeStyle = hovered
-        ? 'rgba(255,255,255,0.9)'
-        : `hsl(${hue} 60% 55% / ${mine ? 0.9 : 0.7})`;
-      ctx.lineWidth = hovered ? 2 : 1;
-      ctx.beginPath();
-      ctx.roundRect(p.x + pad, p.y + pad, sw - pad * 2, sh - pad * 2, 6 * cam.zoom);
-      ctx.fill();
-      ctx.stroke();
-
-      if (sw > 56) {
-        ctx.fillStyle = 'rgba(230, 237, 243, 0.92)';
-        ctx.font = `${Math.max(10, 13 * cam.zoom)}px ui-monospace, monospace`;
-        ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-        ctx.fillText(b.kind, p.x + sw / 2, p.y + sh / 2);
-      }
-    }
-  }
-
-  // ---- interior plane ----
-
-  private drawInterior(view: { x: number; y: number; w: number; h: number }): void {
-    const { ctx, cam } = this;
-    // faint boundless grid; step chosen so the line count stays bounded
-    // even at max zoom-out (lines scale with viewport/zoom otherwise).
-    const step = Math.max(
-      cam.zoom < 0.15 ? 5 : cam.zoom < 0.4 ? 2 : 1,
-      Math.ceil((view.w / CELL_W) / 160),
-      Math.ceil((view.h / CELL_H) / 160),
-    );
     ctx.lineWidth = 1;
     ctx.strokeStyle = 'rgba(139, 148, 158, 0.10)';
-    const startX = Math.floor(view.x / (CELL_W * step)) * CELL_W * step;
-    for (let x = startX; x <= view.x + view.w; x += CELL_W * step) {
-      const sx = cam.worldToScreen(x, 0).x;
-      ctx.beginPath(); ctx.moveTo(sx, 0); ctx.lineTo(sx, cam.vh); ctx.stroke();
+    ctx.beginPath();
+    for (let x = Math.floor(tl.x / dx) * dx; x <= br.x; x += dx) {
+      const sx = Math.round(cam.worldToScreen(x, 0).x) + 0.5;
+      ctx.moveTo(sx, 0);
+      ctx.lineTo(sx, cam.vh);
     }
-    const startY = Math.floor(view.y / (CELL_H * step)) * CELL_H * step;
-    for (let y = startY; y <= view.y + view.h; y += CELL_H * step) {
-      const sy = cam.worldToScreen(0, y).y;
-      ctx.beginPath(); ctx.moveTo(0, sy); ctx.lineTo(cam.vw, sy); ctx.stroke();
+    for (let y = Math.floor(tl.y / dy) * dy; y <= br.y; y += dy) {
+      const sy = Math.round(cam.worldToScreen(0, y).y) + 0.5;
+      ctx.moveTo(0, sy);
+      ctx.lineTo(cam.vw, sy);
     }
-
-    this.drawBlocks(view, myHome(this.homes).userId);
+    ctx.stroke();
   }
 
-  // ---- switch meter ----
-
-  private drawSwitchMeter(): void {
-    const p = this.planes.progress;
-    if (p <= 0.001) return;
+  private drawCards(): void {
     const { ctx, cam } = this;
-    const cx = cam.vw / 2, cy = cam.vh / 2;
+    const privateWall = this.spaces.current === 'private';
+    const tl = cam.screenToWorld(0, 0);
+    const br = cam.screenToWorld(cam.vw, cam.vh);
+    // The index keys a card by its top-left cell, so look one full card
+    // span beyond the viewport.
+    const padX = MAX_SPAN_X * CELL_W;
+    const padY = MAX_SPAN_Y * CELL_H;
+    const visible = this.index.queryRect(
+      tl.x - padX, tl.y - padY,
+      br.x - tl.x + padX * 2, br.y - tl.y + padY * 2,
+    );
+
+    for (const b of visible) {
+      const p = cam.worldToScreen(b.cx * CELL_W, b.cy * CELL_H);
+      const sw = b.wCells * CELL_W * cam.zoom;
+      const sh = b.hCells * CELL_H * cam.zoom;
+      if (sw < 1 || sh < 1) continue;
+      if (p.x + sw < 0 || p.y + sh < 0 || p.x > cam.vw || p.y > cam.vh) continue;
+
+      const hovered = b.id === this.hover;
+      const hue = KIND_HUE[b.kind];
+      const pad = Math.min(3 * cam.zoom, sw / 6, sh / 6);
+
+      ctx.fillStyle = `hsl(${hue} 45% ${hovered ? 42 : privateWall ? 33 : 26}%)`;
+      ctx.strokeStyle = hovered
+        ? 'rgba(255,255,255,0.9)'
+        : `hsl(${hue} 60% 55% / ${privateWall ? 0.9 : 0.7})`;
+      ctx.lineWidth = hovered ? 2 : 1;
+      ctx.beginPath();
+      ctx.roundRect(
+        p.x + pad, p.y + pad, sw - pad * 2, sh - pad * 2,
+        Math.min(6 * cam.zoom, sw / 4, sh / 4),
+      );
+      ctx.fill();
+      ctx.stroke();
+
+      if (sw > 56 && sh > 18) {
+        const span = b.wCells * b.hCells > 1 ? ` ${b.wCells}×${b.hCells}` : '';
+        ctx.fillStyle = 'rgba(230, 237, 243, 0.92)';
+        ctx.font = `${Math.max(10, 13 * cam.zoom)}px ui-monospace, monospace`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(`${b.label}${span}`, p.x + sw / 2, p.y + sh / 2);
+      }
+    }
+  }
+
+  /** Ring that fills while the user keeps zooming towards a switch. */
+  private drawSwitchRing(): void {
+    const p = this.spaces.progress;
+    if (p <= 0) return;
+    const { ctx, cam } = this;
+    const cx = cam.vw / 2;
+    const cy = cam.vh / 2;
     const r = Math.min(cam.vw, cam.vh) * 0.16;
-    const target = this.planes.current === 'map' ? 'interior' : 'map';
+    const toPrivate = this.spaces.current === 'public';
 
     ctx.save();
     ctx.strokeStyle = 'rgba(139,148,158,0.25)';
     ctx.lineWidth = 6;
-    ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.stroke();
-    ctx.strokeStyle = this.planes.current === 'map' ? 'rgba(255,190,110,0.9)' : 'rgba(88,166,255,0.9)';
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.strokeStyle = toPrivate ? 'rgba(255,190,110,0.9)' : 'rgba(88,166,255,0.9)';
     ctx.lineWidth = 8;
     ctx.lineCap = 'round';
     ctx.beginPath();
     ctx.arc(cx, cy, r, -Math.PI / 2, -Math.PI / 2 + p * Math.PI * 2);
     ctx.stroke();
+
     ctx.fillStyle = 'rgba(230,237,243,0.9)';
     ctx.font = '12px ui-monospace, monospace';
-    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    ctx.fillText(`keep zooming → enter ${target}`, cx, cy - r - 16);
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(`keep zooming → ${toPrivate ? 'my wall' : 'public'}`, cx, cy - r - 16);
     ctx.restore();
   }
 }

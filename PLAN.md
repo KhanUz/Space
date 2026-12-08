@@ -1,12 +1,15 @@
 # PLAN.md — Build Plan for Today Wall
 
-This file is the execution plan for AI agents building Today Wall. Read it together with `idea.md` (the product spec). If the two disagree, `idea.md` wins on product questions and this file wins on process questions.
+Execution plan for AI agents building Today Wall. Read together with `idea.md` (product spec). If the two disagree, `idea.md` wins on product questions and this file wins on process questions.
+
+**Revision 2 (Dec 8).** Changes from rev 1: MongoDB replaces SQLite; HTML-in-Canvas (Chrome 157+) is the primary card renderer with a DOM-overlay fallback; cells support selection and merging into larger cards; user-supplied API integrations added; M0 is already done; this is not a one-shot project — Phase 2 continues after the hackathon.
 
 ## 0. Mission and context
 
-- **Product:** Today Wall — a spatial campus wall. Public wall (news, events, expiring comments) when zoomed out; private wall (widgets, notes, photos, adaptive themes) at the user's home coordinates; friend groups get shared grids. Full spec in `idea.md`.
-- **Hard deadline:** submission repo must be pushed by **Dec 12, 24:00** (submission opens Dec 11). Booth demo is **Dec 13, 14:30**. Today is Dec 8. Budget: ~4 working days.
-- **Deliverable:** a public GitHub repo that runs with the instructions in the root `README.md`, and a demo that works on two phones.
+- **Product:** Today Wall — a spatial campus wall. Public wall (news, events, expiring comments) when zoomed out; private wall (widgets, notes, photos, adaptive HTML themes) at the user's home coordinates; friend groups get shared grids. Full spec in `idea.md`.
+- **Deadlines:** submission opens **Dec 11**, repo must be pushed by **Dec 12, 24:00**. Booth demo **Dec 13, 14:30**. Today is **Dec 8** — 4 working days.
+- **Deliverable:** a public GitHub repo that runs from the root `README.md` instructions, and a two-phone booth demo.
+- **Post-hackathon:** development continues (Phase 2, §8). Architecture choices favor a clean upgrade path over one-shot shortcuts.
 
 ### Required repository layout (competition rule)
 
@@ -14,227 +17,245 @@ This file is the execution plan for AI agents building Today Wall. Read it toget
 README.md            # 必须包含: 如何部署 (how to deploy)
 src/
   README.md          # 必须包含: 实现说明 (implementation notes)
-  server/            # Fastify + Socket.IO + SQLite backend
-  client/            # Vite + TS frontend
+  server/            # Fastify + Socket.IO + MongoDB backend
+  client/            # Vite + TS frontend (canvas world + HTML-in-canvas cards)
   shared/            # types shared by server and client
 product/
   README.md          # 必须包含: PRD 文档
-  (optional: user-flow, UI mockups)
+docs/                # research notes (shape-research.md lives here)
+scripts/             # verify-*.mjs, seed.mjs
 ```
 
-Everything you create lives under this layout. Do not put code outside `src/`, do not rename folders.
+Everything lives under this layout. Do not put code outside `src/`, do not rename folders. Root-level config files (`package.json`, `tsconfig.json`, `vite.config.ts`, `PLAN.md`, `.gitignore`) are already in place and stay.
 
 ## 1. Decisions already made — do not relitigate
 
 | Decision | Value |
 | --- | --- |
-| Backend | Node + TypeScript, **one process**: Fastify (REST + static) + Socket.IO (live) + better-sqlite3 (WAL) + Zod (validation) |
-| No SpacetimeDB, no Postgres, no Redis, no separate worker | SQLite file at `data/wall.db`; cron jobs in-process |
-| Frontend | Vite + TypeScript. **Canvas 2D** world layer + **real DOM cards** layered above. No PixiJS in MVP, no html2canvas rendering |
-| Zoom model | Navigation, not magnification. Two views (public ↔ private) with an animated camera transition. No continuous zoom |
-| Auth | Username + 4–8 digit PIN (scrypt-hashed), session token in httpOnly cookie, also accepted as Bearer token for sockets |
-| Language | All UI text and code comments in English; UI copy may be bilingual (EN + 中文) where it helps the demo |
-| Node | Node 26, npm (pnpm is NOT installed). No monorepo tooling: one `package.json`, plain `tsc` for server, Vite for client |
+| Backend | Node + TypeScript, **one process**: Fastify (REST + static) + Socket.IO (live) + **MongoDB** (official `mongodb` driver, no ODM) + Zod (validation) |
+| MongoDB | Dev via Docker (`mongo:7` on `localhost:27017`); prod via `MONGODB_URI`. TTL indexes handle card expiry |
+| Cell system | **Golden-ratio rectangle cells, 162×100 world units** (`src/shared/coords.ts`). Research in `docs/shape-research.md`. Users select and merge cells into larger cards |
+| Rendering | **HTML-in-Canvas native API** (Chrome 157+) as primary card renderer; **DOM-overlay fallback** for Firefox/Safari. World layer is **Canvas 2D** (no WebGL — this device has no GPU) |
+| Card content | Card markup is HTML+CSS shared by both render paths. MVP: tool-provided HTML templates. User-authored HTML: private wall + group grids only, sanitized (§6.6); public wall gets templates until moderation tooling exists (Phase 2) |
+| Zoom model | Navigation, not magnification. Two views (public ↔ private) with an animated camera transition; free zoom only for navigation between views |
+| Auth | Username + 4–8 digit PIN (scrypt), session token in httpOnly cookie, also Bearer for sockets |
+| User API keys | **Stored on the user's device (localStorage)**, never on the server. Calls go through a server proxy with SSRF guards (§6.7). Keyless APIs are built-in server functions |
+| Language | UI text and code comments in English; UI copy may be bilingual (EN + 中文) where it helps the demo |
+| Tooling | Node 26, npm (no pnpm), one `package.json`, `tsc --noEmit` type check, Vite for client. **No GPU on this device** — Canvas 2D everywhere, headless tests run with software rendering |
 
 ### Dependencies whitelist
 
-Server: `fastify`, `@fastify/static`, `@fastify/multipart`, `socket.io`, `better-sqlite3`, `zod`, `sharp`, `node-cron`. Client: `socket.io-client`, `qrcode`. Dev: `typescript`, `vite`, `@types/*`, `eslint` + one config, `concurrently`. Nothing else without writing the reason in `DECISIONS.md`.
+Server: `fastify`, `@fastify/static`, `@fastify/multipart`, `socket.io`, `mongodb`, `zod`, `sharp`, `node-cron`, `dompurify` (+ `jsdom` for server-side sanitize). Client: `socket.io-client`, `qrcode`. Dev: `typescript`, `vite`, `@types/*`, `eslint` + one config, `concurrently`. Nothing else without a written reason in `DECISIONS.md`.
 
 ## 2. Environment facts
 
 - Working dir `/data/Projects/Bingyan`, git repo, `gh` authenticated (account `KhanUz`). Create the GitHub repo early and push every milestone.
-- `.env` exists and is **not committed** — add `.gitignore` first (`.env`, `node_modules/`, `dist/`, `data/`, `uploads/`). Never read, print, or copy `.env` values into code or docs.
-- `.env` currently holds `ai_kei=sk_...` which is **not** a Bingyan key. A Bingyan key (`by...`, from open.bingyan.net/keys) must be provided by the user as `BINGYAN_API_KEY`. The app must run fully without it (feeds degrade gracefully).
-- Ports: dev runs Vite on 5173 proxying `/api` and `/socket.io` to 3000; production serves everything from one process on `PORT` (default 3000).
+- **M0 is done** (commit `22c9de2`): `.gitignore`, package.json, tsconfig (strict), vite config, canvas skeleton (`src/client/`), `src/shared/coords.ts`, camera with pan/zoom/inertia/`flyTo`, `SpatialIndex` chunk system, demo blocks, `docs/shape-research.md`. `npm run check` and `npm run build` pass.
+- `.env` is gitignored; never read, print, or copy its values. `BINGYAN_API_KEY` (`by...`) must come from the user; the app runs fully without it.
+- **No GPU**: Chrome falls back to software rasterization. Never require WebGL. In headless tests pass `--disable-gpu` and expect slower paints; set generous timeouts. If an html-in-canvas test fails here, verify on the user's Chrome 157+ browser before concluding the code is wrong.
+- Docker is installed — use it for MongoDB. If Docker is unavailable at some point, all server code must still type-check and unit tests (permission logic) must run without a DB.
+- Ports: dev Vite on 5173 proxying `/api` and `/socket.io` to 3000; prod serves everything from one process on `PORT` (default 3000).
 
-## 3. Upstream API rules (Bingyan Open Platform)
+## 3. Upstream API rules (server is the only caller)
 
-The server is the **only** caller. Browsers must never call these hosts directly (CORS allows only `open.bingyan.net`).
+Browsers never call third-party API hosts directly (CORS + key safety + rate limits).
 
-- Base: `https://open-api.bingyan.net`, header `Authorization: Bearer ${BINGYAN_API_KEY}`.
-- Used endpoints:
-  - `GET /v1/hot/posts?page=1&page_size=10` → campus news cards. Scope `hot:public:read`. **Limit 30/min.**
-  - `GET /v1/me` → key health check at startup. Scope `profile:self:read`.
-  - (Deferred: `/v1/schedule/days`, per-user timetable, 60/min — only usable for the key's own account, so manual timetable entry is the MVP path.)
-- Account-wide limit: **240 calls/min across all endpoints**. Implementation: one poller loop per feed, news every 60s, exponential backoff on `429`/`503` honoring `Retry-After`; serve everything else from the `feeds` table cache.
-- Failure policy: log, keep last good data, never crash, never block a user request on an upstream call.
+- **Bingyan Open Platform** — `https://open-api.bingyan.net`, `Authorization: Bearer ${BINGYAN_API_KEY}`:
+  - `GET /v1/hot/posts?page=1&page_size=10` → campus news cards. Scope `hot:public:read`. **30/min.**
+  - `GET /v1/me` → startup key health check.
+  - Account-wide cap **240/min**. One poller per feed, news every 60s, back off on 429/503 honoring `Retry-After`. Serve everything else from the `feeds` collection cache. Failure policy: log, keep last good data, never block a user request on an upstream call.
+- **Built-in keyless integrations** (server functions, no key needed):
+  - Weather: Open-Meteo, Wuhan (`latitude=30.59&longitude=114.30`), poll 15 min.
+  - Time-of-day: computed locally, no network.
+  - These are exposed to card themes as named signals (§6.7) so templates can bind "just call it and use it".
 
-Weather: Open-Meteo `https://api.open-meteo.com/v1/forecast?latitude=30.59&longitude=114.30&current=temperature_2m,weather_code` (Wuhan). No key. Poll every 15 min, cache in `feeds`.
+## 4. Rendering architecture (the core of this project)
 
-## 4. Contracts — write these first, then parallelize
+### 4.1 Three layers
 
-### 4.1 SQLite schema (`src/server/db.ts`, single migration function, idempotent)
+1. **World layer — Canvas 2D.** Invisible grid, cell highlights during selection, home markers, group outlines, glow borders, presence dots, weather effects. No WebGL.
+2. **Card layer — HTML-in-Canvas (primary).** Cards are real DOM elements **children of the `<canvas>`** with `drawable` attribute; the canvas carries both `content="drawable"` and `layoutsubtree` (compat with Chromium ≤156). Render loop: on `paint` event and on camera changes, `ctx.reset()` then `ctx.drawElementImage(el, x, y, w, h)` per visible card using world→screen coords; the 2D context auto-syncs hit testing. Content edits trigger cheap re-snapshots via the paint event's `changedElements`.
+3. **Shell layer — plain DOM above the canvas.** Login, composer, editor dialogs, menus, toasts, HUD.
 
-```sql
-users(id TEXT PRIMARY KEY, username TEXT UNIQUE NOT NULL, display_name TEXT NOT NULL,
-      pin_hash TEXT NOT NULL, home_x INTEGER NOT NULL, home_y INTEGER NOT NULL,
-      is_admin INTEGER DEFAULT 0, last_seen INTEGER, created_at INTEGER);
-sessions(token TEXT PRIMARY KEY, user_id TEXT NOT NULL, expires_at INTEGER NOT NULL);
-grids(id TEXT PRIMARY KEY, kind TEXT NOT NULL CHECK(kind IN ('public','home','group')),
-      owner_id TEXT, origin_x INTEGER NOT NULL, origin_y INTEGER NOT NULL,
-      w INTEGER NOT NULL, h INTEGER NOT NULL, group_id TEXT, created_at INTEGER);
-grid_access(grid_id TEXT, user_id TEXT, role TEXT NOT NULL CHECK(role IN ('view','edit','owner')),
-      PRIMARY KEY(grid_id, user_id));
-groups(id TEXT PRIMARY KEY, name TEXT NOT NULL, owner_id TEXT NOT NULL, created_at INTEGER);
-group_members(group_id TEXT, user_id TEXT, role TEXT NOT NULL, PRIMARY KEY(group_id, user_id));
-cards(id TEXT PRIMARY KEY, grid_id TEXT NOT NULL, x INTEGER NOT NULL, y INTEGER NOT NULL,
-      w INTEGER NOT NULL DEFAULT 2, h INTEGER NOT NULL DEFAULT 1,
-      kind TEXT NOT NULL,               -- news|event|comment|note|photo|widget
-      theme TEXT NOT NULL DEFAULT 'default', variant TEXT NOT NULL DEFAULT 'day',
-      payload TEXT NOT NULL,            -- JSON: slot values {title, body, time, place, imageUrl...}
-      author_id TEXT NOT NULL, created_at INTEGER, updated_at INTEGER,
-      expires_at INTEGER,               -- NULL = does not expire
-      hidden INTEGER DEFAULT 0);
-widget_items(id TEXT PRIMARY KEY, user_id TEXT NOT NULL,
-      kind TEXT NOT NULL,               -- todo|class|mark
-      payload TEXT NOT NULL, due_at INTEGER, done INTEGER DEFAULT 0, created_at INTEGER);
-reactions(id TEXT PRIMARY KEY, card_id TEXT NOT NULL, user_id TEXT NOT NULL,
-      emoji TEXT NOT NULL, created_at INTEGER, UNIQUE(card_id, user_id, emoji));
-reports(id TEXT PRIMARY KEY, card_id TEXT NOT NULL, reporter_id TEXT NOT NULL,
-      reason TEXT, status TEXT DEFAULT 'open', created_at INTEGER);
-feeds(source TEXT PRIMARY KEY, payload TEXT NOT NULL, fetched_at INTEGER);
-images(id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, mime TEXT NOT NULL,
-      bytes INTEGER NOT NULL, path TEXT NOT NULL, created_at INTEGER);
-```
+### 4.2 Fallback path (must ship first)
 
-Indexes: `cards(grid_id, x, y)`, `cards(expires_at)`, `cards(hidden)`, `grid_access(user_id)`. UUIDs via `crypto.randomUUID()`.
+Feature detect: `const NATIVE = 'drawElementImage' in CanvasRenderingContext2D.prototype`. The same card DOM (templates, CSS themes) renders as a **DOM overlay**: a world-container div transformed by the camera, cards positioned inside it. Both paths consume the same `CardView` component markup — write cards once. The fallback is the guaranteed-to-work demo path; the native path is an enhancement.
 
-### 4.2 Coordinate model (`src/shared/coords.ts`)
+### 4.3 Known constraints to encode, not discover later
 
-- World = integer cell plane. Public grid: id `public`, origin 0,0, effectively unbounded (treat as ±10000).
-- Home grid: 8×8 cells, assigned on register by spiral search from (0,0) for a free 8×8 region; stored as its own `grids` row + `grid_access(owner)`.
-- Group grid: 12×8 cells placed midway between members' homes (round to free region), created with the group.
-- Placement rule: a card's rect must fit fully inside its grid and must not overlap an existing non-expired card in that grid (checked server-side).
-
-### 4.3 REST API (`src/server/routes/*.ts`, all JSON, cookie auth; 401/403 on failure)
-
-```
-POST /api/auth/register {username, pin, displayName} → 200 {user}
-POST /api/auth/login    {username, pin}              → 200 {user} + cookie
-POST /api/auth/logout
-GET  /api/me → {user, home:{x,y}}
-GET  /api/snapshot?x0&y0&x1&y1 → {grids:[...visible], cards:[...visible]}   # permission-filtered
-POST /api/cards   {gridId?, x, y, kind, payload, expiresInSeconds?}       # gridId default 'public'
-PATCH /api/cards/:id {payload?, x?, y?, variant?}
-DELETE /api/cards/:id
-POST /api/cards/:id/reactions {emoji}
-POST /api/reports {cardId, reason}
-POST /api/groups {name} → {group, grid, inviteCode}
-POST /api/groups/:id/invite → {code}          # owner only
-POST /api/invitations/accept {code, role?}    # joins group, returns grid + placement
-GET/POST/PATCH/DELETE /api/widgets...          # widget_items CRUD for /me
-POST /api/upload (multipart, ≤5MB, image/*)   → {imageUrl: "/images/:id"}
-GET  /images/:id                               # permission-checked stream, Cache-Control private
-GET  /api/feeds/news, GET /api/feeds/weather   # served from feeds cache
-POST /api/admin/cards/:id/hide                 # is_admin
-GET  /api/admin/reports                        # is_admin
-GET  /api/health → {ok:true}
-```
-
-### 4.4 Socket.IO events (`src/server/live/rooms.ts`)
-
-Client→server: `join {gridIds: string[]}` (≤20), `leave {gridIds}`.
-Server→client (each event carries `{gridId}`; sent **only** to sockets permitted to read that grid):
-
-- `card:created {card}` / `card:updated {card}` / `card:deleted {id, gridId}`
-- `card:expired {id, gridId}` — emitted by the expiry sweep
-- `presence {gridId, users: [{id, displayName}]}` — on join/leave/disconnect
-- `feed:updated {source, payload}` — news/weather push
-
-Room naming: `grid:<id>`. On connect, socket auth from cookie or `auth.token`; reject unauthenticated sockets from joining anything but `grid:public`.
-
-### 4.5 Permission module (`src/server/permissions.ts`) — the single source of truth
-
-```ts
-canRead(userId, gridId): boolean   // public: true; home/group: row in grid_access
-canWrite(userId, gridId): boolean  // public: any authed user (rate-limited); home: owner or role edit; group: role edit
-visibleGridIdsFor(userId): string[] // drives snapshot + room joins
-```
-
-Every route, every socket emission, and the image route call these functions. No permission logic anywhere else. This module gets unit tests before anything else is built.
+- `drawElementImage` draws the **last snapshot** — pan/zoom are cheap blits, but scaling a snapshot past ~1.5× softens. Mitigation: cards lay out at world size × devicePixelRatio; accept minor softness at high zoom; never re-layout per frame.
+- Only **direct children** (Chrome 157: any `drawable` descendant) can be drawn — keep one wrapper element per card as the canvas child, content nested inside.
+- CSS transforms on the source element are ignored for drawing — never animate card DOM transforms; animate content (opacity, colors) instead, and let the camera own position.
+- DOM writes inside the paint event apply next frame — content updates are fire-and-forget, no same-frame feedback loops.
+- Cross-origin images inside cards will not paint — all card images go through `/images/:id` (same-origin).
 
 ## 5. Milestones
 
-Work strictly in order. Do not start a milestone before the previous one's verification passes. Commit and push after each milestone (conventional commits: `feat(m1): ...`).
+Work strictly in order; do not start a milestone before the previous one's verification passes. **All commits go through the `git-commit` skill** (conventional commits; it stages logical groups). Push after every milestone. `npm run check` must pass before any commit.
 
-### M0 — Skeleton and repo compliance (half day)
+### M0 — Skeleton (DONE, commit `22c9de2`)
 
-1. `.gitignore` first; create GitHub repo (`gh repo create Today-Wall --public`) and push skeleton.
-2. Tooling: `tsconfig` (strict), Vite + vanilla TS client, `concurrently` dev script, `npm run check` = `tsc --noEmit` + eslint.
-3. Server skeleton: Fastify on 3000, `/api/health`, serves `dist/` if present; SQLite open + migration run; Socket.IO attached.
-4. Client skeleton: full-screen `<canvas>` + camera module (world↔screen transform, pan by drag, animated `flyTo(x,y)`), drawing a static demo grid.
-5. Write the three required READMEs as stubs (root: deploy; `src/`: implementation notes; `product/`: PRD placeholder).
+Canvas, camera, cell system, spatial index, demo blocks, shape research. Remaining from M0: GitHub repo creation (`gh repo create Today-Wall --public`) and the three stub READMEs (root, `src/`, `product/PRD`).
 
-**Done when:** `npm run dev` opens the canvas with pannable grid at `localhost:5173`; `curl localhost:3000/api/health` → `{"ok":true}`; `npm run check` passes; repo layout matches §0; pushed.
+### M1 — MongoDB + auth + permissions + live sync (Dec 8 evening → Dec 9 midday)
 
-### M1 — Vertical slice: auth, homes, live public cards (day 1)
+1. Docker MongoDB up; connection module with retry; `MONGODB_URI` env.
+2. Collections + indexes (§6.1) in one idempotent `migrate.ts`.
+3. Auth: register/login/logout/me; scrypt PINs; sessions collection with TTL index.
+4. **`permissions.ts` first, tests before routes** (`node --test`, in-memory collection mocks): public readable by all; home/group grids invisible to non-members. These tests run without MongoDB.
+5. Snapshot route + cards CRUD with Zod (cell-bounds, merge-overlap, expiry clamp 1min–7d, payload size limits).
+6. Socket.IO: join/leave grid rooms, `card:*` broadcasts filtered per-socket by permissions, presence.
+7. Client: login/register shell, composer, cards rendered via **DOM-overlay fallback** with live insert/update/delete.
 
-1. Auth routes + scrypt + sessions; register assigns home grid (spiral search).
-2. `permissions.ts` + unit tests (`node --test`): public readable by all; private grid invisible to non-member — **write these tests before the routes that use them**.
-3. Snapshot route + cards CRUD with Zod validation (position inside grid, no overlap, expiry clamp 1min–7d, payload size limits).
-4. Socket join/leave + `card:*` broadcasts with per-socket permission filtering; presence for home grids.
-5. Client: login/register screen (shell DOM), composer bottom sheet, public cards as DOM cards over canvas, live insert/delete handling.
+**Done when:** `scripts/verify-m1.mjs` passes — registers two users via HTTP, opens two sockets, A posts to `grid:public` → B and an anonymous socket receive `card:created`; A posts to A's home grid → B receives nothing and B's snapshot excludes it. Two browser tabs show the same live behavior. Permission unit tests green without DB.
 
-**Done when:** `node scripts/verify-m1.mjs` passes — it must: register two users (A, B) via HTTP, open two socket connections, have A post to `grid:public`, and assert B receives `card:created` while a third anonymous socket receives it too; then A posts to A's home grid and asserts B does **not** receive it and snapshot for B excludes it. Two browser tabs also show the live behavior manually.
+### M2 — Selection, merging, HTML-in-Canvas (Dec 9)
 
-### M2 — The wall feels real (day 2)
+1. **Selection tool:** drag a rect over cells → marquee on the world layer → candidate cells highlight; selection must resolve to a rectangle (≤ 4×3 cells for MVP); "merge" creates one card spanning those cells.
+2. **Card model v2:** a card stores `cx, cy, wCells, hCells` (merged rect), not just one cell. Server validates merged rects fit the grid and don't overlap existing cards. Unmerge = delete + re-place.
+3. **HTML templates:** 6 template functions (news, event, comment, note, photo, widget-frame) in `src/client/src/templates/` — each returns HTML string + CSS class; themes as CSS with variant classes (`plate--sunny|rainy|night|...`).
+4. **Native path behind feature detect:** canvas gets `content="drawable" layoutsubtree`; each card becomes a `drawable` child; paint loop draws visible cards; camera changes trigger redraw. Fallback path stays selectable for A/B testing and non-Chromium.
+5. Camera two-view transition: public ↔ home `flyTo` with fade between card sets; LOD (public view: compact cards/markers; home view: full merged cards).
+6. Expiry: TTL index + read-time filter + `card:expired` socket event; client fade-out in final 10s using server clock.
 
-1. Expiry sweep (`node-cron` every 5s + read-time `expires_at > now` filter) + `card:expired` broadcast; client plays a fade-out animation in the final 10s using server-synced clock (`GET /api/health` returns `serverTime`).
-2. Two-view camera: public view ↔ home view with animated transition (`flyTo` home marker, public cards fade out, home grid fades in). Back gesture/button returns to public.
-3. LOD rendering: in public view homes = house markers, cards = compact standard cards (cap ~120 mounted DOM nodes; cull by viewport); in home view full cards. Canvas draws grid, markers, glow borders; batched draws, `devicePixelRatio` aware, rAF loop with dirty flag.
-4. Reactions + presence glow (online friends' homes glow gold).
-5. Mobile: touch pan, tap targets ≥40px, composer as bottom sheet. Test on a real phone via LAN IP.
+**Done when:** merged 3×2 HTML card renders correctly on both render paths (toggle in HUD); pan stays smooth with 200 seeded cards; comment with 60s expiry disappears simultaneously on two phones; verify-m1 still green. Note paint behavior in `DECISIONS.md` (snapshot scaling quirks observed on this no-GPU device).
 
-**Done when:** a comment with 60s expiry posted by A disappears on B's screen at the same moment; camera transition plays smoothly (no layout thrash in devtools performance panel); phone test passed; `verify-m1` still passes.
+### M3 — Private wall: widgets, signals, photos, integrations (Dec 10)
 
-### M3 — Private wall: widgets, themes, photos (day 3 morning)
+1. Widgets CRUD + rendering: todo, class (manual timetable), mark (countdown), weather — as merged-cell cards bound to signals.
+2. **Signal engine:** server computes variant per card from signals (weather feed + hour) on write and on feed change; pushes `card:updated`; themes cross-fade via CSS classes.
+3. Photos: client resize ≤1600px, `sharp` re-encode, `data/uploads/`, `/images/:id` permission-checked stream.
+4. **Integration registry (§6.7):** built-in keyless functions (weather, time, campus news) + user-supplied API keys kept in localStorage; proxy endpoint with SSRF guards; settings UI (add name/URL/key header, test button).
+5. Sanitized custom HTML cards enabled in **private wall and group grids only** (§6.6).
 
-1. Widgets CRUD + rendering inside home grid: todo (checkable), class (timetable, manual entry), mark (exam countdown), weather (from feeds cache).
-2. Theme system: per-kind CSS in `src/client/themes/`, variants via class `plate--{sunny|rainy|cloudy|night|...}` + CSS variables; server computes variant from signals (weather feed + hour of day) on card create/update and pushes `card:updated`; transition is a CSS cross-fade.
-3. Photo upload: client resize to ≤1600px (canvas), server `sharp` re-encode, store under `data/uploads/`, serve permission-checked. Photo cards in home + group grids.
-4. Export: `GET /api/export?gridId=` later — for MVP a client-side "save wall as PNG" via `html-to-image` on the card layer composited with the canvas (nice-to-have; cut first if behind).
+**Done when:** weather feed change flips a card's plate variant live without reload; a user-added integration (e.g. any keyless public API) can be bound to a custom card slot from the UI; widgets persist across restart; permission tests still green.
 
-**Done when:** changing `feeds.weather` triggers a visible plate variant change without reload; widgets persist across restart; photo upload works from a phone camera; two accounts still cannot read each other's private widgets (re-run permission tests).
+### M4 — Friend groups (Dec 11 morning)
 
-### M4 — Friend groups (day 3 afternoon)
+1. Groups: create (grid placed midway between member homes), invite code + QR, accept flow with role.
+2. Group grid rendering: shared cards live for members; locked outline + name for non-members; presence inside grid view; invitee home relocates adjacent.
+3. Client: group list, `flyTo` group grid, glow border between online members' homes.
 
-1. Groups: create (creates group grid midway between members), invite code + QR (client renders `qrcode` into canvas), accept flow (joins grid, sees placement).
-2. Group grid rendering: shared cards live for members; locked outline + group name for non-members; member presence shown inside grid view.
-3. Client: group entry from a list ("my groups"), camera `flyTo` group grid.
+**Done when:** `scripts/verify-m4.mjs` — A creates group and invites B, B accepts, B posts to group grid, A receives it live; anonymous socket and non-member C receive nothing (snapshot shows only locked outline). QR invite scanned by a second phone.
 
-**Done when:** `scripts/verify-m4.mjs` — A creates group, invites B, B accepts, B posts a note to the group grid, A receives it live; anonymous socket receives nothing; non-member C's snapshot shows only the locked outline. Manual: QR invite scanned by a second phone.
+### M5 — Feeds, admin, polish (Dec 11)
 
-### M5 — Feeds, admin, polish (day 4 morning)
+1. Bingyan news poller → news cards upsert (dedupe by upstream id in payload), `feed:updated` push; startup `/v1/me` check; graceful banner when key missing.
+2. Admin: `ADMIN_USERNAME` env; report button; admin page listing reports with hide/unhide; hidden filtered everywhere.
+3. Rate limits: per-user posting/reactions (in-memory token bucket) → 429.
+4. Polish: empty/loading/error states, toasts, favicon, meta tags, bilingual copy, calm visual pass per `idea.md` Visual Language.
 
-1. Bingyan integration per §3: startup key check via `/v1/me`, news poller → `cards` upsert (kind `news`, dedupe by upstream id stored in payload), `feed:updated` push. Weather poller. Everything cached; app runs fine with both feeds down.
-2. Admin: `ADMIN_USERNAME` env makes that user admin; report button on public cards; admin page (simple table) listing reports with hide/unhide; hidden cards filtered everywhere.
-3. Rate limits: per-user posting (e.g. 10 public cards/min, 30 reactions/min) in-memory.
-4. Polish pass: empty states, loading states, error toasts, favicon, meta tags, bilingual copy, calm visual pass over card CSS (§ Visual Language of idea.md).
+**Done when:** real Bingyan news appears on the public wall (or graceful banner); report→hide works; spam gets 429; phone review passed.
 
-**Done when:** news cards appear on the public wall from real Bingyan data (or graceful banner if no key); report → admin hide works; rate limiter rejects spam with 429; visual pass reviewed on phone.
+### M6 — Deploy, docs, rehearsal (Dec 12)
 
-### M6 — Deploy, docs, rehearsal (day 4 → submission)
+1. `Dockerfile` (multi-stage; compose file with mongo) — deploy to user's server, verify from a phone on **mobile data**.
+2. `scripts/seed.mjs`: alice/bob (PIN 1234), a group with notes+photos, 5 public comments (one expiring in 2 min), news cards from cache/fixtures.
+3. Docs final: root `README.md` (deploy: local + Docker + env vars), `src/README.md` (实现说明: architecture, render paths, permission model, socket protocol, integration registry), `product/README.md` (PRD from `idea.md` + user flow), `product/demo.md` (60-second booth script + hotspot fallback + pre-flight checklist).
+4. Load check: 500 seeded cards, pan FPS and snapshot latency (<150ms) recorded in `DECISIONS.md`; fix only the worst offender.
+5. Submit before 24:00.
 
-1. `Dockerfile` (multi-stage: build client, install prod deps, run server; volume for `data/`), `docker-compose.yml` optional. Deploy to the user's server (ask them), verify from a phone **on mobile data**, not Wi-Fi.
-2. Seed script `scripts/seed.mjs`: demo users alice/bob (PIN 1234), a group with notes+photos, 5 public comments (one expiring in 2 min), news cards from cache or fixtures.
-3. Docs final: root `README.md` (deploy: local + Docker + env vars), `src/README.md` (实现说明: architecture diagram, permission model, socket protocol, theme pipeline), `product/README.md` (PRD: extract from `idea.md` + user flow).
-4. Performance check: seed 500 public cards, measure pan FPS and snapshot latency (<150ms), fix the worst offender only.
-5. Rehearsal checklist in `product/demo.md`: booth script (60s: open wall → invite by QR → tiles glow → post "Good luck on your exam!" 1-min expiry → it fades → zoom to news), fallback plan (laptop + hotspot), pre-flight checklist.
+**Done when:** fresh clone + `docker compose up` works with only env vars; two phones run the full demo scenario; repo pushed; submission link ready.
 
-**Done when:** fresh clone + `docker run` works with only env vars; two phones demo the full scenario; repo pushed; submission link ready before Dec 12 24:00.
+## 6. Contracts — write these first, then parallelize
 
-## 6. Cut list (in order, if behind schedule)
+### 6.1 MongoDB collections (`src/server/db/migrate.ts`, idempotent)
 
-Cut freely: export as PNG → calendar/class widget → admin UI (keep report endpoint + SQL check) → reactions → marks widget.
-Never cut: live two-user sync, expiry, permission tests, QR invite + glow, touch support, deployment verification from a phone, the three required docs.
+```ts
+users      {_id, username(uniq), displayName, pinHash, homeX, homeY, isAdmin, lastSeen, createdAt}
+sessions   {_id: token, userId, expiresAt}                                  // TTL index expiresAt
+grids      {_id, kind: 'public'|'home'|'group', ownerId?, originX, originY, w, h, groupId?, createdAt}
+gridAccess {gridId, userId, role: 'view'|'edit'|'owner'}                    // uniq (gridId,userId)
+groups     {_id, name, ownerId, createdAt}
+groupMembers {groupId, userId, role}                                        // uniq (groupId,userId)
+cards      {_id, gridId, cx, cy, wCells, hCells, kind, theme, variant,
+            payload: {slots…}, authorId, createdAt, updatedAt, expiresAt?, hidden}
+           // indexes: (gridId,cx,cy), expiresAt TTL, hidden; uniq (gridId,cx,cy,wCells,hCells) partial where !expiresAt? → no; overlap enforced in code
+widgetItems {_id, userId, kind: 'todo'|'class'|'mark', payload, dueAt?, done, createdAt}
+reactions  {_id, cardId, userId, emoji, createdAt}                          // uniq (cardId,userId,emoji)
+reports    {_id, cardId, reporterId, reason, status:'open'|'resolved', createdAt}
+feeds      {_id: source, payload, fetchedAt}
+images     {_id, ownerId, mime, bytes, path, createdAt}
+integrations (catalog) {_id: name, kind:'builtin'|'user', docs, rateLimit}
+```
 
-## 7. Working rules for agents
+IDs are UUID strings (`crypto.randomUUID()`). All queries go through typed collection wrappers in `src/server/db/collections.ts` — no ad-hoc collection access in routes.
 
-1. **Verify before claiming done.** Every milestone has a `Done when` — run it, show output. `npm run check` must pass before any commit.
-2. **Small commits, push often.** One logical change per commit; never commit `.env`, `data/`, or `uploads/`.
-3. **Stay in scope.** If a task reveals a product question, write it in `DECISIONS.md` with your recommended answer and pick the conservative option; do not redesign.
-4. **Permission changes are security changes:** after touching `permissions.ts`, routes, or socket filtering, re-run all `scripts/verify-*.mjs` and the permission unit tests — the two-account leak test is mandatory.
-5. **Timebox.** If a task exceeds its milestone budget, stop, record it in `BLOCKERS.md`, and fall to the cut list rather than polishing.
-6. **Phone checks are real checks.** After M2 and M6, verification includes opening the app on a physical phone (ask the user to do it; do not assume).
-7. **No user text as HTML.** All user content renders via `textContent` / frameworks' default escaping. No `innerHTML` with user data, ever. Photos only through `/images/:id`.
-8. Ask the user (don't guess) when you need: the Bingyan API key, a deployment server, or a decision recorded in `DECISIONS.md`.
+### 6.2 Coordinates and merging (`src/shared/coords.ts` — extend, don't break)
+
+- Cell = golden-ratio rect, `CELL_W=162`, `CELL_H=100`. Public grid unbounded (±10000). Home grid 8×8 cells assigned by spiral search on register. Group grid 12×8 midway between member homes.
+- **Merged card:** rect of cells `cx,cy,wCells,hCells` (MVP cap 4×3). `cellsRect(card)` in shared code returns the world rect; both server overlap checks and client selection math use it.
+- Server-side placement validation: merged rect fully inside grid; no overlap with any non-expired, non-hidden card; expires_in clamped 60s–7d.
+
+### 6.3 REST API (`src/server/routes/*.ts`; cookie auth; 401/403 on failure)
+
+```
+POST /api/auth/register {username, pin, displayName} → {user}
+POST /api/auth/login {username, pin} → {user} + cookie
+POST /api/auth/logout
+GET  /api/me → {user, home:{x,y}}
+GET  /api/snapshot?x0&y0&x1&y1 → {grids:[visible], cards:[visible]}      // permission-filtered
+POST /api/cards {gridId?, cx, cy, wCells, hCells, kind, templateId?, payload, html?, expiresInSeconds?}
+PATCH /api/cards/:id {payload?, html?, cx?, cy?, wCells?, hCells?, variant?}
+DELETE /api/cards/:id            // unmerge+replace is delete + POST
+POST /api/cards/:id/reactions {emoji}
+POST /api/reports {cardId, reason}
+POST /api/groups {name} → {group, grid, inviteCode}
+POST /api/groups/:id/invite → {code}
+POST /api/invitations/accept {code} → {grid, placement}
+CRUD /api/widgets
+POST /api/upload (multipart ≤5MB image/*) → {imageUrl:"/images/:id"}
+GET  /images/:id                   // permission-checked, private cache
+GET  /api/feeds/news | /api/feeds/weather   // from feeds cache only
+GET  /api/integrations             // builtin catalog + user's saved (names/URLs only, NO keys)
+POST /api/integrations/fetch {name, params}      // builtin: server executes keyless fn
+POST /api/integrations/proxy {url, headers?, params?}  // user integrations; SSRF-guarded (§6.7)
+POST /api/admin/cards/:id/hide ; GET /api/admin/reports   // isAdmin
+GET  /api/health → {ok, serverTime}
+```
+
+### 6.4 Socket.IO (`src/server/live/rooms.ts`)
+
+Client→server: `join {gridIds}` (≤20), `leave {gridIds}`. Server→client (permission-filtered per socket): `card:created|updated|deleted|expired`, `presence {gridId, users}`, `feed:updated {source, payload}`. Rooms `grid:<id>`. Unauthenticated sockets may join only `grid:public`.
+
+### 6.5 Permissions (`src/server/permissions.ts`) — single source of truth
+
+`canRead(userId, gridId)` / `canWrite(userId, gridId)` / `visibleGridIdsFor(userId)`. Public grid: read all, write any authed user (rate-limited). Home: owner or explicit `gridAccess` grant. Group: members; `edit` role to write. **Every** route, socket emission and image stream calls these — no permission logic anywhere else.
+
+### 6.6 Custom HTML safety pipeline (private wall + group grids only)
+
+1. Client editor: plain textarea of HTML fragments (no `<script>` yet — it's stripped anyway) + live preview via the same template renderer.
+2. Server sanitize with DOMPurify allowlist: `h1–h6,p,span,strong,em,ul,ol,li,img,div,a(mailto:)`, `style` attr with a CSS property allowlist, `class` restricted to `^cw-` prefix. Strip scripts, event handlers, `url()`, external `src` (only `/images/:id` allowed), iframes, forms.
+3. Sanitized HTML is stored on the card, compiled into a template wrapper at render time; both render paths render it identically.
+4. Length cap 4KB per card. Public-wall custom HTML ships in Phase 2 with moderation tooling.
+
+### 6.7 Integration registry (`src/server/integrations/` + `src/client/src/integrations/`)
+
+- **Builtin keyless** (server-owned): `weather`, `timeofday`, `campusnews`. Each is a typed function `(params) → SignalValue`, registered in a catalog with docs and a per-name rate limit. Cards bind slots to `"integration:weather.temperature"` style signal keys.
+- **User-supplied:** stored **only in localStorage** (name, URL, header name, key). Requests go through `POST /api/integrations/proxy` — the client sends its own key per request; the server forwards and **never persists it**.
+- SSRF guards on the proxy: HTTPS only; resolve DNS and reject private/loopback/link-local ranges; domain allowlist file (`docs/allowed-api-hosts.md`, extendable by admin); 10s timeout; response capped at 64KB; per-user rate limit.
+- Client helper `wall.data.get(name, params)` returns normalized signal values; templates and custom HTML both consume it.
+
+## 7. Cut list (in order, if behind)
+
+Cut freely: custom-HTML editor (keep templates) → integrations proxy UI (keep builtins) → export as PNG → class/mark widgets → admin UI (keep report endpoint + SQL check) → reactions.
+Never cut: live two-user sync, expiry, permission tests, selection+merge, html-in-canvas native path with fallback, QR invite + glow, touch support, phone deployment check, the three required docs.
+
+## 8. Phase 2 — after the hackathon (not in MVP budget)
+
+- WebGL/WebGPU shader plates via `texElementImageSubImage2D` / `drawElementImageToTexture` (requires GPU — validate on real hardware).
+- User-authored HTML on the public wall with moderation queue and versioning.
+- Custom themes shared between users; theme marketplace; fog-of-war world expansion.
+- Bingyan per-user timetable (`/v1/schedule/days`) once per-user keys are supported; notifications; location-based grids for campus buildings.
+- OffscreenCanvas/worker rendering with `captureElementImage` for heavy walls.
+
+## 9. Working rules for agents
+
+1. **Commits go through the `git-commit` skill** — it analyzes the diff, stages logical groups, writes conventional messages. Push after each milestone.
+2. **Verify before claiming done.** Every milestone has a "Done when" — run it, show output. `npm run check` passes before any commit.
+3. **Permission changes are security changes.** After touching `permissions.ts`, routes or socket filtering, re-run all `scripts/verify-*.mjs` and the permission unit tests — the two-account leak test is mandatory.
+4. **No user text as raw HTML** outside the §6.6 pipeline. Templates render via the sanitizer or fixed slots. No `innerHTML` with unsanitized data, ever.
+5. **No-GPU discipline.** Canvas 2D only; if a rendering test fails on this device, re-run with software rendering flags and confirm against the user's browser before debugging code.
+6. **Stay in scope.** Product questions go to `DECISIONS.md` with a recommended answer; pick the conservative option. Timebox: if a task exceeds its milestone budget, record it in `BLOCKERS.md` and drop to the cut list.
+7. **Phone checks are real checks.** After M2 and M6, verification includes a physical phone (ask the user).
+8. Ask the user when you need: the Bingyan API key, a deployment server, Docker/Mongo availability, or a `DECISIONS.md` ruling.

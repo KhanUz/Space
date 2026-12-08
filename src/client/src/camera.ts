@@ -16,6 +16,12 @@ export class Camera {
   y = 0;
   zoom = 1;
 
+  /**
+   * When true, pointer-driven panning is suspended (e.g. while the wall
+   * drags a card). Programmatic moves (flyTo, clamps) still work.
+   */
+  locked = false;
+
   private vx = 0;
   private vy = 0;
   private raf = 0;
@@ -100,7 +106,7 @@ export class Camera {
     let moved = false;
 
     el.addEventListener('pointerdown', (e) => {
-      if (e.button !== 0) return;
+      if (e.button !== 0 || this.locked) return;
       dragging = true;
       moved = false;
       lastX = e.clientX;
@@ -111,7 +117,7 @@ export class Camera {
     });
 
     el.addEventListener('pointermove', (e) => {
-      if (!dragging) return;
+      if (!dragging || this.locked) return;
       const dx = e.clientX - lastX;
       const dy = e.clientY - lastY;
       lastX = e.clientX;

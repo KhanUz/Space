@@ -73,7 +73,7 @@ Browsers never call third-party API hosts directly (CORS + key safety + rate lim
 
 ### 4.1 Three layers
 
-1. **World layer — Canvas 2D.** Invisible grid, cell highlights during selection, home markers, group outlines, glow borders, presence dots, weather effects. No WebGL.
+1. **World layer — Canvas 2D.** The cell grid, cell highlights during selection, home markers, group outlines, glow borders, presence dots, weather effects. No WebGL. The grid is part of the wall, not of the screen: a line on every cell corner, so it moves when the wall is panned and its lines come closer together when the wall is zoomed out, and the cards always sit exactly between the lines.
 2. **Card layer — HTML-in-Canvas (primary).** Cards are real DOM elements **children of the `<canvas>`** with `drawable` attribute; the canvas carries both `content="drawable"` and `layoutsubtree` (compat with Chromium ≤156). Render loop: on `paint` event and on camera changes, `ctx.reset()` then `ctx.drawElementImage(el, x, y, w, h)` per visible card using world→screen coords; the 2D context auto-syncs hit testing. Content edits trigger cheap re-snapshots via the paint event's `changedElements`.
 3. **Shell layer — plain DOM above the canvas.** Login, composer, editor dialogs, menus, toasts, HUD.
 

@@ -556,28 +556,28 @@ export class Wall {
   }
 
   /**
-   * Grid with fixed lines: one cell at normal scale, 162 x 100 px,
-   * centred in the viewport. It does not zoom or scroll with the wall,
-   * so it looks the same at every zoom and scroll position, and the
-   * cards move under it.
+   * The cell grid: a line on every cell corner, so each card sits
+   * exactly in its cells. The grid belongs to the wall and moves with
+   * it: panning carries it along, and zooming out makes the cells
+   * smaller and the lines closer together.
    */
   private drawGrid(): void {
     const { ctx, cam } = this;
-    // Offset of the first line from the top-left corner: the centre
-    // offset wrapped to one grid step.
-    const ox = (cam.vw / 2) % CELL_W;
-    const oy = (cam.vh / 2) % CELL_H;
+    const tl = cam.screenToWorld(0, 0);
+    const br = cam.screenToWorld(cam.vw, cam.vh);
 
     ctx.lineWidth = 1;
     ctx.strokeStyle = 'rgba(139, 148, 158, 0.10)';
     ctx.beginPath();
-    for (let x = ox; x <= cam.vw; x += CELL_W) {
-      const sx = Math.round(x) + 0.5;
+    // Corner numbers on screen, from the first one visible to the last.
+    // Each line is placed from its own corner, so rounding never adds up.
+    for (let i = Math.ceil(tl.x / CELL_W); i * CELL_W <= br.x; i++) {
+      const sx = Math.round(cam.worldToScreen(i * CELL_W, 0).x) + 0.5;
       ctx.moveTo(sx, 0);
       ctx.lineTo(sx, cam.vh);
     }
-    for (let y = oy; y <= cam.vh; y += CELL_H) {
-      const sy = Math.round(y) + 0.5;
+    for (let j = Math.ceil(tl.y / CELL_H); j * CELL_H <= br.y; j++) {
+      const sy = Math.round(cam.worldToScreen(0, j * CELL_H).y) + 0.5;
       ctx.moveTo(0, sy);
       ctx.lineTo(cam.vw, sy);
     }

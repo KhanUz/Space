@@ -14,12 +14,12 @@ import { compilePlain } from './shaders';
 //   5. the shader of the wall, if there is one, over everything
 //
 // Colours are premultiplied everywhere on the way, so pictures join with
-// one blend setting. pick() in shaders.ts reads every picture with its
-// top row at uv.y = 0, and the `flip` argument of pass() says how the
-// texture in front of it is stored: 1 for the browser's picture of a
-// card, a copy of a 2D canvas and the finished scene, 0 for the picture
-// between two shaders of a card. (These are the values that show every
-// card the right way up.)
+// one blend setting. pick() in shaders.ts reads a picture with its top
+// row at uv.y = 0. How a texture stores that top row depends on what
+// wrote it: at t = 0 for a copy of a 2D canvas and for the browser's
+// picture of a card, at t = 1 for a picture WebGL drew into (the
+// pictures between a card's shaders, and the scene). The `flip` argument
+// of pass() says which (0 and 1).
 
 export interface CardDraw {
   tex: WebGLTexture;
@@ -128,12 +128,12 @@ export class WallGL {
     gl.clear(gl.COLOR_BUFFER_BIT);
 
     this.putPicture(this.under, frame.under, vw, vh);
-    this.pass(this.plain, this.under.tex, vw, vh, 1, null, frame);
+    this.pass(this.plain, this.under.tex, vw, vh, 0, null, frame);
 
     // Cards, each through its shaders.
     for (const card of frame.cards) {
       let from = { tex: card.tex, w: card.texW, h: card.texH };
-      let fromFlip = 1; // the browser's picture of the card
+      let flip = 0; // the browser's picture of the card
       const last = card.programs.length - 1;
       for (let i = 0; i < last; i++) {
         // Every shader but the last draws into a picture of the card's
@@ -142,20 +142,20 @@ export class WallGL {
         this.useTarget(to, card.texW, card.texH);
         gl.clearColor(0, 0, 0, 0);
         gl.clear(gl.COLOR_BUFFER_BIT);
-        this.pass(card.programs[i], from.tex, from.w, from.h, fromFlip, null, frame);
+        this.pass(card.programs[i], from.tex, from.w, from.h, flip, null, frame);
         from = to;
-        fromFlip = 0; // a picture WebGL drew
+        flip = 1; // a picture WebGL drew
       }
       this.useTarget(base, vw, vh);
       const rect = [card.x, card.y, card.w, card.h];
       this.pass(
         last >= 0 ? card.programs[last] : this.plain,
-        from.tex, from.w, from.h, fromFlip, rect, frame,
+        from.tex, from.w, from.h, flip, rect, frame,
       );
     }
 
     this.putPicture(this.over, frame.over, vw, vh);
-    this.pass(this.plain, this.over.tex, vw, vh, 1, null, frame, frame.fade);
+    this.pass(this.plain, this.over.tex, vw, vh, 0, null, frame, frame.fade);
     if (frame.wall && base) {
       this.useTarget(null, vw, vh);
       gl.clearColor(0, 0, 0, 0);

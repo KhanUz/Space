@@ -66,11 +66,10 @@ void main() {
 
 /**
  * What surrounds the user's function. pick() reads a picture with its top
- * row at uv.y = 0. uFlip says how the texture is stored: 1 for top row
- * first (the browser's picture of a card, a copy of a 2D canvas) and 0 for
- * bottom row first (a picture WebGL drew). Colours go to the user straight
- * (alpha not premultiplied) and come back premultiplied, as every target
- * of the wall expects.
+ * row at uv.y = 0. uFlip says how the texture stores that row: at t = 0
+ * when the texture was copied from a 2D canvas or written by the browser,
+ * at t = 1 when WebGL drew it. Colours go to the user straight (alpha not
+ * premultiplied) and come back premultiplied, as every target expects.
  */
 const WRAP_START = `
 precision highp float;

@@ -123,7 +123,7 @@ src/client/    the app (TypeScript, Vite)
 src/README.md  implementation notes
 product/       the product: what it is for and what it should do
 docs/          research and the card catalog
-scripts/       checks that run the app in headless Chrome
+scripts/       checks and measurements that run the app in headless Chrome
 ```
 
 ## License

@@ -35,11 +35,12 @@ Three layers are drawn in order:
 
 1. **Grid.** A 2D layer under the cards. The lines belong to the wall, so
    they follow the cells when the camera moves and fade out when zoomed
-   out.
+   out. A dot on every crossing makes the grid read as places; the dots
+   stop while they would be too many to be cheap.
 2. **Cards.** Each card's picture, with the card's own shaders applied
    one after another.
 3. **Wall shader.** One more pass over the finished picture, for the
-   shader set on the space.
+   shader set on the space, then every shader effect, newest last.
 
 Chrome only: drawing HTML into a canvas this way is an API that exists
 only there. No other browser is supported.
@@ -47,18 +48,28 @@ only there. No other browser is supported.
 ## Rendering
 
 - **One quad.** Every pass draws the same unit square, placed by a
-  `uRect` uniform. Nothing is rebuilt per frame.
-- **Cached uniforms.** Each program looks up its uniform locations once.
+  `uRect` uniform. Nothing is rebuilt per frame. Each program owns a
+  vertex array made once, so a pass only switches arrays.
+- **Cached uniforms.** Each program looks up its uniform and attribute
+  locations once.
 - **Pictures are reused.** A card's picture is taken again only when the
-  browser says it changed. The 2D layers are redrawn only when something
-  other than shader animation changed.
+  browser says it changed. The 2D layers are redrawn and re-uploaded
+  only when something other than shader animation changed; a card
+  picture that just arrives alone costs no 2D-layer work.
 - **Colours are premultiplied** in every render target, so card pictures
   can be blended without dark fringes. A shader receives straight colours
   from `pick()`.
 - **Texture rows.** A picture the browser took of a card and a copy of a
   2D canvas start with the top row; a picture WebGL rendered starts with
   the bottom row. The `flip` argument of `WallGL.pass` and the `uFlip`
-  uniform account for it.
+  uniform account for it. Storage of the 2D-layer textures is allocated
+  once and updated in place; the premultiply of the copies happens in
+  the pass shader (`uStraight`), not on the CPU.
+- **The loop sleeps.** Every shader is checked over its text before
+  compiling: one whose body never reads `time` cannot change after its
+  first frame, and the frame loop stops asking for paints while only
+  such shaders are on. Measured in headless Chrome, a still wall shader
+  goes from 60 paints/s to none (see `npm run measure`).
 
 ### Sharpness when zoomed in
 
@@ -89,6 +100,39 @@ is refused, and the compiler's message is shown.
 
 Shaders on a card are stored with the card, under `shaders`. The wall
 shader is stored for each space under `todaywall.shader.<space>`.
+
+## Effects
+
+`src/client/src/effects.ts` is the injection surface for custom visuals.
+Three kinds, any number at once:
+
+```js
+const w = window.__todaywall;          // dev builds only
+
+// a GLSL fragment over the finished wall
+w.setShaderEffect('mine', `
+  vec4 effect(vec2 uv, vec4 color, float time) {
+    vec4 c = pick(uv);
+    c.rgb *= 0.8;
+    return c;
+  }`);
+
+// a 2D draw into the under (back) or over (front) layer
+w.setCanvasEffect('ring', 'over', (ctx, f) => {
+  ctx.strokeStyle = '#58a6ff';
+  ctx.strokeRect(4, 4, f.vw - 8, f.vh - 8);
+});
+
+// an HTML element over everything the canvas draws
+w.setHtmlEffect('tag', el);
+
+w.removeEffect('mine');   // take one down
+w.effectIds();            // what is on
+```
+
+An effect set again with the same id replaces the one before. A canvas
+effect with `animate: true`, and a shader whose body reads `time`, keep
+the frame loop awake; anything still costs nothing between frames.
 
 ## Cells and cards
 

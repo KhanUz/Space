@@ -49,6 +49,78 @@
         height: 100%;
         display: block;
       }
+      /* The cell menu a left click opens. */
+      .cell-menu {
+        position: fixed;
+        z-index: 30;
+        min-width: 130px;
+        padding: 4px;
+        background: rgba(13, 17, 23, 0.96);
+        border: 1px solid #21262d;
+        border-radius: 8px;
+        box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+        font: 12px/1.4 ui-monospace, monospace;
+        color: #c9d1d9;
+      }
+      .cell-menu button {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        width: 100%;
+        padding: 5px 8px;
+        border: 0;
+        border-radius: 5px;
+        background: transparent;
+        color: inherit;
+        font: inherit;
+        text-align: left;
+        cursor: pointer;
+      }
+      .cell-menu button:hover {
+        background: #1c2128;
+      }
+      .cell-menu__head {
+        font-weight: 700;
+        color: #58a6ff;
+      }
+      .cell-menu__add {
+        position: relative;
+      }
+      .cell-menu__kinds {
+        display: none;
+        flex-direction: column;
+        gap: 2px;
+        padding: 4px 0 0 10px;
+      }
+      .cell-menu__add.is-open .cell-menu__kinds {
+        display: flex;
+      }
+      .cell-menu__kinds .hud-palette__chip {
+        width: 10px;
+        height: 10px;
+        flex: none;
+      }
+      /* The view tab: one card, fullscreen. */
+      body.is-view {
+        overflow: hidden;
+        background: #0d1117;
+      }
+      .view-pin {
+        position: fixed;
+        left: 50%;
+        bottom: 10px;
+        transform: translateX(-50%);
+        z-index: 5;
+        padding: 4px 10px;
+        border-radius: 999px;
+        background: rgba(13, 17, 23, 0.86);
+        border: 1px solid #21262d;
+        color: #8b949e;
+        font: 12px/1.4 ui-monospace, monospace;
+      }
       /* Status pill: the wall shown, the zoom, the selection. It dims
          after a few seconds without news (wall.ts toggles is-idle). */
       #hud {

@@ -33,8 +33,6 @@ import {
  * What a drag on the wall does in the private wall: 'move' pans the wall
  * or drags a card, 'select' draws a rectangle of cells.
  */
-export type Tool = 'move' | 'select';
-
 /** A card of the active layout, as placed on the wall. */
 interface Block extends Entity {
   card: LayoutCard;
@@ -107,13 +105,10 @@ export class Wall {
   private privateCards: LayoutCard[];
   private hover: string | null = null;
   private dragging: { id: string; offCx: number; offCy: number } | null = null;
-  private tool: Tool = 'move';
   /** The cells chosen on the private wall: where "put HTML" puts it. */
   private selection: CellRect | null = null;
   /** A selection being dragged out: the cell where the drag began, and its pointer. */
   private marquee: { pointerId: number; anchor: { x: number; y: number } } | null = null;
-  private moveButton!: HTMLButtonElement;
-  private selectButton!: HTMLButtonElement;
   private htmlInput!: HTMLTextAreaElement;
   private putButton!: HTMLButtonElement;
   private colsInput!: HTMLInputElement;
@@ -357,6 +352,7 @@ export class Wall {
     this.dragging = null;
     // A selection of the wall just left says nothing about the wall shown now.
     this.marquee = null;
+    this.closeCellMenu();
     this.setSelection(null);
     this.cam.locked = false;
     this.setHover(null);
@@ -451,27 +447,28 @@ export class Wall {
       if (e.buttons !== 0) return; // panning
       const block = blockAt(cellOf(e));
       this.setHover(block?.card.id ?? null);
-      stage.style.cursor = this.tool === 'select'
-        ? (block ? 'cell' : 'crosshair')
-        : block
-          ? (this.spaces.current === 'private' ? 'grab' : 'pointer')
-          : 'default';
+      stage.style.cursor = block
+        ? (this.spaces.current === 'private' ? 'grab' : 'pointer')
+        : 'default';
     });
 
     // Where the pointer went down. A press that then moved is a pan, a
     // card drag or a selection, and must not also count as a click on a cell.
-    let downAt: { x: number; y: number } | null = null;
+    let downAt: { x: number; y: number; button: number } | null = null;
 
     stage.addEventListener('pointerdown', (e) => {
-      downAt = { x: e.clientX, y: e.clientY };
-      // A press on a control inside a card is left to the control.
-      if (this.spaces.current !== 'private' || e.button !== 0 || isControl(e.target)) return;
-      if (this.tool === 'select') {
-        // The camera does not pan while the select tool is on.
+      downAt = { x: e.clientX, y: e.clientY, button: e.button };
+      // The camera pans with the left button, so a press on a control
+      // inside a card is left to the control. A middle-drag selects.
+      if (this.spaces.current !== 'private') return;
+      if (e.button === 1) {
+        e.preventDefault();
         this.marquee = { pointerId: e.pointerId, anchor: cellOf(e) };
+        this.setSelection(singleCell(this.marquee.anchor.x, this.marquee.anchor.y));
         stage.setPointerCapture(e.pointerId);
         return;
       }
+      if (e.button !== 0 || isControl(e.target)) return;
       const c = cellOf(e);
       const block = blockAt(c);
       if (!block) return;
@@ -521,23 +518,170 @@ export class Wall {
       this.rebuildIndex();
     });
 
+    // A left click that stayed in place opens the cell menu at the cell:
+    // what it offers follows what the click hit. A click inside the
+    // selection already on the wall keeps that selection — the menu works
+    // on it (add fills it whole); any other click selects the cell or the
+    // card under the pointer and opens the menu on that. The card under
+    // the pointer is what view and delete aim at.
     stage.addEventListener('click', (e) => {
       const moved = downAt && Math.hypot(e.clientX - downAt.x, e.clientY - downAt.y) > 4;
+      const button = downAt?.button;
       downAt = null;
-      if (moved) return;
+      if (moved || button !== 0) return;
+      if (this.spaces.current !== 'private') return;
       const c = cellOf(e);
-      this.setSelection(singleCell(c.x, c.y));
-      const card = blockAt(c)?.card;
-      this.hud.textContent =
-        `${this.spaces.current} wall\ncell (${c.x}, ${c.y})\n` +
-        (card ? `${card.label} ${card.wCells}x${card.hCells}` : 'empty');
+      const block = blockAt(c);
+      const sel = this.selection;
+      const insideSel: boolean = !!sel &&
+        c.x >= sel.x && c.x < sel.x + sel.w &&
+        c.y >= sel.y && c.y < sel.y + sel.h;
+      const rect: CellRect = insideSel && sel
+        ? sel
+        : block
+          ? { x: block.card.cx, y: block.card.cy, w: block.card.wCells, h: block.card.hCells }
+          : singleCell(c.x, c.y);
+      this.setSelection(rect);
+      this.openCellMenu(c, rect, block?.card ?? null, e.clientX, e.clientY);
       this.updateHtmlBox();
     });
 
-    // Escape drops the selection.
+    // Escape drops the menu first, then the selection.
     window.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape' && e.target !== this.htmlInput) this.setSelection(null);
+      if (e.key !== 'Escape' || e.target === this.htmlInput) return;
+      if (this.closeCellMenu()) return;
+      this.setSelection(null);
     });
+
+    // A click or scroll anywhere outside the menu closes it.
+    window.addEventListener('pointerdown', (e) => {
+      if (!this.menu || this.menu.contains(e.target as Node)) return;
+      this.closeCellMenu();
+    });
+    window.addEventListener('blur', () => this.closeCellMenu());
+    // A double-click grows the card that was clicked; a menu left open
+    // over it would work on a stale rectangle, so it goes.
+    stage.addEventListener('dblclick', () => this.closeCellMenu());
+    // A selection of the wall just left says nothing about the wall
+    // shown now, and neither does its menu. The wall closes it in the
+    // space-change path itself (see onSpaceChange).
+  }
+
+  /**
+   * The menu a left click on the private wall opens: actions that follow
+   * what the click hit. It is a plain element over the stage so it can
+   * never be captured by the canvas's painting.
+   */
+  private menu: HTMLElement | null = null;
+
+  /** Close the cell menu; true when there was one to close. */
+  private closeCellMenu(): boolean {
+    if (!this.menu) return false;
+    this.menu.remove();
+    this.menu = null;
+    return true;
+  }
+
+  /** The kinds the palette offers, for the menu's add list. */
+  private openCellMenu(
+    cell: { x: number; y: number },
+    rect: CellRect,
+    card: LayoutCard | null,
+    x: number,
+    y: number,
+  ): void {
+    this.closeCellMenu();
+    const menu = document.createElement('div');
+    menu.className = 'cell-menu';
+    // Empty cells can take a new card; anything under the click can be
+    // viewed or cleared. Both can be true for a selection over several
+    // cards and one empty cell.
+    const occupied = card !== null;
+    const actions: string[] = [];
+    // Adding: the palette kinds as one folded list, unfolded by the
+    // "add" flyout. A new card takes the whole rect (the card the click
+    // hit, or the cells picked with the middle button).
+    actions.push(`<div class="cell-menu__add">
+      <button type="button" class="cell-menu__head">add</button>
+      <div class="cell-menu__kinds">${
+        CARD_PALETTE.map((p) =>
+          `<button type="button" class="cell-menu__kind" data-kind="${p.kind}" data-look="${p.data.look ?? ''}" data-name="${p.name}" title="${p.hint}">
+            <span class="hud-palette__chip hud-palette__chip--${p.kind}"></span>${p.name}
+          </button>`).join('')
+      }</div>
+    </div>`);
+    if (occupied) {
+      actions.push(`<button type="button" class="cell-menu__act" data-act="view">view</button>`);
+      actions.push(`<button type="button" class="cell-menu__act" data-act="delete">delete</button>`);
+    }
+    menu.innerHTML = actions.join('');
+    const at = (sx: number, sy: number) => {
+      const sw = window.innerWidth, sh = window.innerHeight;
+      menu.style.left = `${Math.min(x, sw - 150)}px`;
+      menu.style.top = `${Math.min(y, sh - 140)}px`;
+      void sx; void sy;
+    };
+    at(x, y);
+    // add: a kind click creates a card of the whole rect's size.
+    for (const kindButton of menu.querySelectorAll<HTMLButtonElement>('.cell-menu__kind')) {
+      kindButton.addEventListener('click', () => {
+        this.closeCellMenu();
+        const spec = CARD_PALETTE.find(
+          (p) => p.kind === kindButton.dataset.kind &&
+            (kindButton.dataset.name === '' || p.name === kindButton.dataset.name),
+        );
+        if (!spec) return;
+        this.addCardOfKind(spec.kind, kindButton.dataset.name ?? '', rect);
+      });
+    }
+    const view = menu.querySelector<HTMLButtonElement>('[data-act="view"]');
+    view?.addEventListener('click', () => {
+      this.closeCellMenu();
+      if (card) this.viewCard(card, cell);
+    });
+    const del = menu.querySelector<HTMLButtonElement>('[data-act="delete"]');
+    del?.addEventListener('click', () => {
+      this.closeCellMenu();
+      // Delete clears the whole area the menu was opened on, not only
+      // the card under the click.
+      this.deleteArea(rect);
+    });
+    // The menu measures itself now that it is in the tree, so the clamp
+    // keeps the whole box on screen.
+    this.stage.appendChild(menu);
+    const box = menu.getBoundingClientRect();
+    menu.style.left = `${Math.max(4, Math.min(x, window.innerWidth - box.width - 6))}px`;
+    menu.style.top = `${Math.max(4, Math.min(y, window.innerHeight - box.height - 6))}px`;
+    this.menu = menu;
+  }
+
+  /** Remove every card that covers any cell of the rectangle. */
+  private deleteArea(rect: CellRect): void {
+    const kept = this.privateCards.filter((c) => !touchesCard(rect, c));
+    if (kept.length === this.privateCards.length) return;
+    this.privateCards = kept;
+    savePrivateLayout(this.privateCards);
+    this.rebuildIndex();
+    // The area was cleared, so the selection goes with it.
+    this.setSelection(null);
+    this.toast('cleared');
+  }
+
+  /**
+   * Open a card in a new tab as big as the tab can show: the card keeps
+   * its cell ratio and is fitted to the tab first by width or height,
+   * then shown at that scale. The tab is the same app's page with the
+   * card in the URL (see src/client/src/view.ts), so a reload finds its
+   * card again and the address can be shared.
+   */
+  private viewCard(card: LayoutCard, cell: { x: number; y: number }): void {
+    const payload = encodeURIComponent(JSON.stringify({
+      kind: card.kind, label: card.label,
+      w: card.wCells, h: card.hCells,
+      data: card.data ?? {}, html: card.html ?? '',
+      at: `${cell.x},${cell.y}`,
+    }));
+    window.open(`${window.location.pathname}?view=${payload}`, '_blank', 'noopener');
   }
 
   /** Choose the cells the HTML goes into; null for none. */
@@ -550,18 +694,6 @@ export class Wall {
     this.showReadout();
     this.updateHtmlBox();
     this.markDirty();
-  }
-
-  /** Switch between dragging and selecting in the private wall. A selection being drawn is dropped. */
-  private setTool(tool: Tool): void {
-    if (tool === this.tool) return;
-    this.tool = tool;
-    this.marquee = null;
-    // The select tool owns drags on empty cells, so the camera stays still.
-    this.cam.panEnabled = tool === 'move';
-    this.moveButton.style.fontWeight = tool === 'move' ? '700' : '400';
-    this.selectButton.style.fontWeight = tool === 'select' ? '700' : '400';
-    this.updateHtmlBox();
   }
 
   /** Highlight the card under the pointer, on whichever path it is shown. */
@@ -627,12 +759,6 @@ export class Wall {
 
       ${section('add content', `
       <div id="hud-target-wrap">selection: <span id="hud-target"></span></div>
-      <div class="hud-field">tool:
-        <span class="hud-seg hud-seg--inline">
-          <button id="hud-move" title="Drag to pan the wall or move a card">move</button>
-          <button id="hud-select" title="Drag over cells to select them">select</button>
-        </span>
-      </div>
       <div class="hud-field">selection size (cells):
         <input id="hud-cols" type="number" min="1" max="${MAX_CARD_W}" value="1" title="cells wide"> ×
         <input id="hud-rows" type="number" min="1" max="${MAX_CARD_H}" value="1" title="cells tall">
@@ -640,7 +766,7 @@ export class Wall {
       <textarea id="hud-html" rows="4" spellcheck="false"
         placeholder="&lt;h3&gt;Hello&lt;/h3&gt;&lt;p&gt;Your HTML&lt;/p&gt;" style="${box}"></textarea>
       <button id="hud-put" class="hud-primary" style="margin-top:6px;width:100%">put in the selected cells</button>
-      <div class="hud-hint">add a card from the palette, or write HTML; on your wall only, up to ${MAX_CARD_W} × ${MAX_CARD_H} cells</div>
+      <div class="hud-hint">middle-drag picks the cells; or write HTML; on your wall only, up to ${MAX_CARD_W} × ${MAX_CARD_H} cells</div>
       <div class="hud-palette">${CARD_PALETTE.map(paletteButton).join('')}</div>
       `)}
 
@@ -721,12 +847,14 @@ export class Wall {
     $('hud-public').addEventListener('click', () => this.spaces.goTo('public'));
     $('hud-private').addEventListener('click', () => this.spaces.goTo('private'));
 
-    // The palette: one click adds a card of that kind at the selection.
+    // The palette: one click adds a card of that kind at the selection,
+    // of the selection's whole size (an n × m selection gets n × m).
     for (const button of wrap.querySelectorAll<HTMLButtonElement>('.hud-palette__item')) {
       button.addEventListener('click', () => {
         this.addCardOfKind(
           button.dataset.kind as LayoutCard['kind'],
           button.dataset.name ?? '',
+          this.selection,
         );
       });
     }
@@ -736,11 +864,6 @@ export class Wall {
     this.putButton = $('hud-put') as HTMLButtonElement;
     this.putButton.addEventListener('click', () => this.putHtml());
     this.htmlInput.addEventListener('input', () => this.updateHtmlBox());
-
-    this.moveButton = $('hud-move') as HTMLButtonElement;
-    this.selectButton = $('hud-select') as HTMLButtonElement;
-    this.moveButton.addEventListener('click', () => this.setTool('move'));
-    this.selectButton.addEventListener('click', () => this.setTool('select'));
 
     // Typing a size changes the selection from its top-left corner.
     const size = () => {
@@ -794,8 +917,6 @@ export class Wall {
     $('hud-wall-put').addEventListener('click', () => applyWall(this.wallShaderInput.value));
     $('hud-wall-clear').addEventListener('click', () => applyWall(null));
     this.wallShaderInput.value = loadWallShader(this.spaces.current) ?? '';
-    this.tool = 'select';
-    this.setTool('move');
     this.updateHtmlBox();
     this.showReadout();
     this.buildWelcome();
@@ -818,6 +939,8 @@ export class Wall {
         <ul class="welcome__hints">
           <li><span class="welcome__key">drag</span> pan the wall</li>
           <li><span class="welcome__key">scroll</span> zoom in and out</li>
+          <li><span class="welcome__key">middle-drag</span> pick the cells to fill</li>
+          <li><span class="welcome__key">left-click</span> a cell for add · view · delete</li>
           <li><span class="welcome__key">keep zooming</span> through the edge to switch walls</li>
         </ul>
         <button type="button" class="hud-primary welcome__start">start</button>
@@ -880,7 +1003,7 @@ export class Wall {
    * cell right of the origin when nothing is selected), on the private
    * wall only.
    */
-  private addCardOfKind(kind: LayoutCard['kind'], name = ''): void {
+  private addCardOfKind(kind: LayoutCard['kind'], name = '', rect: CellRect | null = null): void {
     if (this.spaces.current !== 'private') return;
     // Several palette entries can share a kind (the widgets), so the
     // entry is found by its name too.
@@ -891,15 +1014,30 @@ export class Wall {
         (c) => x >= c.cx && x < c.cx + c.wCells && y >= c.cy && y < c.cy + c.hCells,
       );
     // A new card sits at the selection's top-left cell, or on the first
-    // free spot scanning right from the origin, two cells down.
-    let spot = this.selection
-      ? { x: this.selection.x, y: this.selection.y }
-      : null;
-    if (spot && taken(spot.x, spot.y)) spot = null;
+    // free spot scanning right from the origin, two cells down. A card
+    // takes the selection's whole rectangle: w by h cells.
+    const span = rect ? { w: rect.w, h: rect.h } : { w: 1, h: 1 };
+    let spot: { x: number; y: number } | null = rect ? { x: rect.x, y: rect.y } : null;
+    if (spot) {
+      // Any card over the rectangle is merged into the new one, as
+      // "put HTML" merges over a selection: the whole area is cleared.
+      const covered = this.privateCards.filter((c) => touchesCard(rect as CellRect, c));
+      if (covered.length > 0) {
+        this.privateCards = this.privateCards.filter((c) => !covered.includes(c));
+      }
+      if (taken(spot.x, spot.y)) spot = null;
+    }
     if (!spot) {
       outer: for (let y = 0; y < 8; y++) {
         for (let x = 0; x < 8; x++) {
-          if (!taken(x, y)) { spot = { x, y }; break outer; }
+          // A big card fits nowhere it overlaps; that cell is checked too.
+          let fits = true;
+          for (let dy = 0; dy < span.h && fits; dy++) {
+            for (let dx = 0; dx < span.w && fits; dx++) {
+              if (taken(x + dx, y + dy)) fits = false;
+            }
+          }
+          if (fits) { spot = { x, y }; break outer; }
         }
       }
     }
@@ -907,7 +1045,7 @@ export class Wall {
     const card: LayoutCard = {
       id: `p-${kind}-${Date.now().toString(36)}`,
       kind, label: preset.name,
-      cx: spot.x, cy: spot.y, wCells: 1, hCells: 1,
+      cx: spot.x, cy: spot.y, wCells: span.w, hCells: span.h,
       data: { ...preset.data },
     };
     this.privateCards = [...this.privateCards, card];

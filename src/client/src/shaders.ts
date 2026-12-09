@@ -20,7 +20,7 @@
 /** An example for the empty text box. */
 export const CARD_SHADER_EXAMPLE = `// bend the card and glow at its edge
 vec4 effect(vec2 uv, vec4 color, float time) {
-  float wave = sin(uv.y * 14.0 + time * 2.0) * 0.03;
+  float wave = sin(uv.y * 14.0 - time * 2.0) * 0.03;
   vec4 c = pick(vec2(uv.x + wave, uv.y));
   float edge = min(min(uv.x, 1.0 - uv.x), min(uv.y, 1.0 - uv.y));
   c.rgb += vec3(0.2, 0.5, 1.0) * (1.0 - smoothstep(0.0, 0.08, edge));
@@ -36,7 +36,7 @@ vec4 effect(vec2 uv, vec4 color, float time) {
   vec4 c = pick(uv);
   vec2 cell = floor(uv * vec2(60.0, 30.0));
   float speed = 0.4 + hash(cell) * 0.6;
-  float y = fract(uv.y * 30.0 + time * speed);
+  float y = fract(uv.y * 30.0 - time * speed);
   float streak = step(0.82, hash(cell)) * (1.0 - y) * step(y, 0.35);
   c.rgb += streak * 0.35;
   return c;
@@ -61,7 +61,7 @@ vec4 effect(vec2 uv, vec4 color, float time) {
   vec2 cell = floor(uv * grid);
   float speed = 0.5 + hash(cell) * 0.8;
   // Each cell has a drop that falls and starts over.
-  float y = fract(hash(cell + 3.0) + time * speed * 0.12);
+  float y = fract(hash(cell + 3.0) - time * speed * 0.12);
   float x = (cell.x + 0.5 + (hash(cell + 9.0) - 0.5) * 0.6) / grid.x;
   vec2 gap = (uv - vec2(x, y)) * vec2(grid.x, grid.y);
   float drop = 1.0 - smoothstep(0.0, 0.28, length(gap));
@@ -84,7 +84,7 @@ vec4 effect(vec2 uv, vec4 color, float time) {
   for (int i = 0; i < 3; i++) {
     float layer = float(i);
     vec2 g = vec2(8.0, 8.0) * (0.6 + layer * 0.5);
-    vec2 p = uv * g + vec2(sin(time * 0.4 + layer) * 0.3, time * (0.25 + layer * 0.2));
+    vec2 p = uv * g + vec2(sin(time * 0.4 + layer) * 0.3, -time * (0.25 + layer * 0.2));
     vec2 cell = floor(p);
     vec2 centre = vec2(cell) + vec2(0.3 + hash(cell) * 0.4, 0.3 + hash(cell + 5.0) * 0.4);
     float d = distance(p, centre);
@@ -167,7 +167,7 @@ float hash(vec2 p) {
 vec4 effect(vec2 uv, vec4 color, float time) {
   vec4 c = pick(uv);
   vec2 grid = vec2(50.0, 30.0);
-  vec2 p = uv * grid + vec2(sin(time * 0.4 + uv.y * 5.0) * 0.4, time * 0.8);
+  vec2 p = uv * grid + vec2(sin(time * 0.4 + uv.y * 5.0) * 0.4, -time * 0.8);
   vec2 cell = floor(p);
   vec2 centre = vec2(cell) + vec2(0.25 + hash(cell) * 0.5, 0.25 + hash(cell + 5.0) * 0.5);
   float flake = (1.0 - smoothstep(0.0, 0.16, distance(p, centre))) * step(0.3, hash(cell + 11.0));
@@ -193,7 +193,7 @@ vec4 effect(vec2 uv, vec4 color, float time) {
 vec4 effect(vec2 uv, vec4 color, float time) {
   vec4 c = pick(uv);
   float line = sin(uv.y * 600.0) * 0.5 + 0.5;
-  float band = 1.0 - smoothstep(0.0, 0.08, abs(fract(uv.y + time * 0.08) - 0.5));
+  float band = 1.0 - smoothstep(0.0, 0.08, abs(fract(uv.y - time * 0.08) - 0.5));
   c.rgb *= 0.93 + line * 0.07;
   c.rgb += band * 0.05;
   return c;

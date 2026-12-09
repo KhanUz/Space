@@ -1,0 +1,172 @@
+# Implementation notes
+
+Today Wall is one TypeScript project. Today it holds the client; the
+server is the next milestone.
+
+```
+src/client/src/
+  main.ts        starts the app
+  wall.ts        the wall: cards, the HUD, tools, shaders, layout storage
+  gl.ts          the WebGL 2 renderer
+  shaders.ts     shader presets, splitting, compiling, the GLSL wrapper
+  camera.ts      position and zoom, limits, animated moves
+  spaces.ts      the public and the private space, and switching between them
+  selection.ts   the selected cells and their rectangle
+  spatial.ts     which cards are near a point or in view
+  layouts.ts     the layout types, the public wall, the default private wall
+  templates/     the HTML of each kind of card
+  sanitize.ts    DOMPurify settings for custom HTML
+  cards.css      card looks, widget looks
+  hud.css        the side panel, status pill, toasts, first-run overlay
+src/shared/coords.ts  cell size and the largest card, shared with the server later
+scripts/        checks that run the app in headless Chrome
+```
+
+## The canvas
+
+The wall is a `<canvas>` with a WebGL 2 context and `content="drawable"`.
+Each card is an HTML element inside it with the `drawable` attribute. The
+browser takes a picture of each card and hands it to a `paint` event; the
+app draws those pictures with WebGL, then calls `markDrawnCards()` and
+`requestPaint()` when something changed. The loop does no work between
+frames unless a shader animates.
+
+Three layers are drawn in order:
+
+1. **Grid.** A 2D layer under the cards. The lines belong to the wall, so
+   they follow the cells when the camera moves and fade out when zoomed
+   out.
+2. **Cards.** Each card's picture, with the card's own shaders applied
+   one after another.
+3. **Wall shader.** One more pass over the finished picture, for the
+   shader set on the space.
+
+Chrome only: drawing HTML into a canvas this way is an API that exists
+only there. No other browser is supported.
+
+## Rendering
+
+- **One quad.** Every pass draws the same unit square, placed by a
+  `uRect` uniform. Nothing is rebuilt per frame.
+- **Cached uniforms.** Each program looks up its uniform locations once.
+- **Pictures are reused.** A card's picture is taken again only when the
+  browser says it changed. The 2D layers are redrawn only when something
+  other than shader animation changed.
+- **Colours are premultiplied** in every render target, so card pictures
+  can be blended without dark fringes. A shader receives straight colours
+  from `pick()`.
+- **Texture rows.** A picture the browser took of a card and a copy of a
+  2D canvas start with the top row; a picture WebGL rendered starts with
+  the bottom row. The `flip` argument of `WallGL.pass` and the `uFlip`
+  uniform account for it.
+
+### Sharpness when zoomed in
+
+A card's picture would get soft as the camera zooms in, so the picture is
+taken at a larger size and drawn back down. The step is 1, 2 or 3 times
+the card's size in cells: the smallest step that is not below the zoom.
+The card element is made that large and its content is scaled up with
+CSS `zoom`, so text is typeset at the larger size rather than enlarged.
+Above zoom 3 the picture is enlarged again and softens.
+
+## Shaders
+
+The user writes one function and no setup code:
+
+```glsl
+vec4 effect(vec2 uv, vec4 color, float time)
+```
+
+- `uv` runs from (0, 0) to (1, 1) across the picture, top-left first.
+- `color` is the colour of the picture at that point.
+- `time` is in seconds since the app started.
+- `pick(vec2)` reads the picture at another point, clamped to its edge.
+
+A card can have several shaders. They are separated in the text box by a
+line holding only `---`, and each one takes the output of the one before.
+The wall shader uses the last part only. A shader that does not compile
+is refused, and the compiler's message is shown.
+
+Shaders on a card are stored with the card, under `shaders`. The wall
+shader is stored for each space under `todaywall.shader.<space>`.
+
+## Cells and cards
+
+- A cell is 161.8 × 100 world units, a golden-ratio rectangle.
+- A card takes a rectangle of cells, up to 10 × 5.
+- With the select tool, a click selects one cell and a drag selects a
+  rectangle. The width and height fields resize the selection from its
+  top-left cell.
+- Custom HTML put into a selection becomes one card of that size.
+
+## Spaces
+
+The public wall and the private wall are two spaces on the same canvas.
+Each has its own range of zoom. Zooming past the end of a range switches
+to the other space.
+
+The switch asks for confirmation first. Two styles exist and both stay
+in the code:
+
+- **`hold`** (the default): the zoom must stay past the end for 150 ms.
+  A ring shows how far along the hold is.
+- **`bounce`**: the zoom springs back, and a second push within a short
+  time switches.
+
+## Storage
+
+Everything is in the browser's local storage for now:
+
+| Key | Contents |
+| --- | --- |
+| `todaywall.layout.private` | the cards of the private wall |
+| `todaywall.shader.<space>` | the shader of a space |
+| `todaywall.welcomed` | the first-run overlay was dismissed |
+| `todaywall.spaces` | the space shown and its settings |
+
+Custom HTML is cleaned with DOMPurify in the browser before it is added.
+
+## Checks
+
+```bash
+npm run check     # type check
+npm run build     # type check and the build in dist/client
+npm run preview   # serve the build on http://localhost:4173
+npm run verify    # both page checks against the build (needs the preview server)
+```
+
+The checks in `scripts/` open the page in headless Chrome and use it as a
+user would, through clicks, keys and what the page shows. A build leaves
+out the test hook that the dev server has, so they read nothing from the
+app's state.
+
+- `verify-build.mjs`: the panel, the public wall, the first-run overlay,
+  a click on a card, the palette, shader presets and a reload.
+- `verify-select.mjs`: the select tool, a typed size and its limit, HTML
+  put into a selection, and the card after a reload.
+
+Both take `PREVIEW_URL` to say which page to open.
+
+## Not built yet
+
+- **The server:** Fastify, Socket.IO, MongoDB and Zod in one process. It
+  will own the world, decide what each viewer may see, and sync changes
+  live.
+- **Accounts and sharing.** Walls are not private yet: the "private"
+  wall is only a separate space in one browser.
+- **A server-side check of custom HTML.** Only the browser cleans it now.
+- **Friend groups and team spaces.**
+- **Weather and campus news from real sources, with settings for your own
+  API keys.**
+
+## Known limits
+
+- Text softens above zoom 3.
+- The cost of the shaders on a real GPU is untested; this machine runs
+  WebGL in software.
+- The spatial index stores a card that covers several cells under its
+  top-left cell only.
+- With the `bounce` style, a scroll with several notches can switch on
+  the first one.
+- The camera starts a pan on pointer-down before the wall decides
+  whether the press was meant for something else.

@@ -7,6 +7,9 @@ const hud = document.getElementById('hud') as HTMLElement;
 
 const wall = new Wall(canvas, hud);
 
-// Dev server only, for test scripts that read the wall's state (the HUD
-// shows the zoom to two decimals). Builds leave this out.
-if (import.meta.env.DEV) Object.assign(window, { __todaywall: wall });
+// The hook that scripts read the wall's state from: verify-select on
+// the dev server, and verify-effects on a build opened with ?e2e.
+// A build serving users has neither, so the hook stays out of them.
+if (import.meta.env.DEV || window.location.search.includes('e2e')) {
+  Object.assign(window, { __todaywall: wall });
+}

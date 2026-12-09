@@ -235,6 +235,9 @@ export class Wall {
     this.index = new SpatialIndex<Block>();
     for (const b of this.blocks) this.index.insert(b);
     this.syncCardElements();
+    // The cards were laid out at the current step; recorded here, so the
+    // loop's step compare does not ask for a second rebuild right away.
+    this.lastScale = this.pictureScale();
     this.markDirty();
   }
 
@@ -300,9 +303,12 @@ export class Wall {
     }
     for (const [id, entry] of this.elements) {
       if (live.has(id)) continue;
+      // The geometry is cleared while the element is still the canvas's
+      // child; the call is only valid in that state, and the removal
+      // after it frees the element.
+      this.canvas.clearElementGeometry(entry.el);
       entry.el.remove();
       if (entry.tex) this.gl.release(entry.tex);
-      this.canvas.clearElementGeometry(entry.el);
       this.elements.delete(id);
     }
     this.markDirty();
@@ -1021,13 +1027,9 @@ export class Wall {
     }
     // A shader that reads `time`, or an effect that asks for a frame,
     // needs a new frame all the time; anything still sleeps until
-    // something changes.
-    if (
-      this.wallAnimates ||
-      this.anyCardAnimates() ||
-      this.effects.animates ||
-      this.canvasEffectsAnimates
-    ) this.dirty = true;
+    // something changes. The manager's answer covers every kind, the
+    // wall's own shader is outside it.
+    if (this.wallAnimates || this.effects.animates || this.anyCardAnimates()) this.dirty = true;
     if (this.dirty) {
       this.dirty = false;
       // The frame itself is drawn when the browser paints (canvas.onpaint),
@@ -1139,10 +1141,16 @@ export class Wall {
     const layersChanged = this.layersDirty;
     this.layersDirty = false;
     const fx = this.effectFrame();
-    if (layersChanged) {
+    // A canvas effect must be in every drawn frame to stay current: a
+    // frame is drawn only when something changed or an effect animates,
+    // and a still effect costs nothing between (it is not drawn while no
+    // frame is drawn at all).
+    const canvasFx = this.effects.ofKind('canvas');
+    const drawLayers = layersChanged || canvasFx.length > 0;
+    if (drawLayers) {
       ctx.clearRect(0, 0, under.width, under.height);
       this.drawTint();
-      for (const e of this.effects.ofKind('canvas')) {
+      for (const e of canvasFx) {
         if (e.layer === 'under') e.draw(ctx, fx);
       }
       this.drawGrid();
@@ -1151,7 +1159,7 @@ export class Wall {
       octx.clearRect(0, 0, over.width, over.height);
       this.drawSelection(true);
       this.drawSwitchRing();
-      for (const e of this.effects.ofKind('canvas')) {
+      for (const e of canvasFx) {
         if (e.layer === 'over') e.draw(octx, fx);
       }
     }
@@ -1187,14 +1195,26 @@ export class Wall {
       }
     }
 
+    // A shader effect that does not compile is left out of the frame and
+    // its error is reported, but only once per code: a broken effect
+    // must not spam the panel, and must not throw inside the paint
+    // event, which would kill the whole frame.
+    const wallShaders: WebGLProgram[] = [...this.wallPrograms];
+    for (const e of this.effects.ofKind('shader')) {
+      const program = this.safeEffectProgram(e);
+      if (program) wallShaders.push(program);
+    }
+
     this.gl.render({
-      under, over, underChanged: layersChanged, overChanged: layersChanged,
+      under, over,
+      // The 2D layers are re-uploaded in drawn frames. A frame drawn
+      // only for a canvas effect keeps them from going stale on screen,
+      // so the two flags follow drawLayers, not layersChanged alone:
+      // with no canvas effect the layers are still uploaded every
+      // drawn frame, at the cost of the copy they already paid for.
+      underChanged: drawLayers, overChanged: drawLayers,
       fade: this.fade, cards,
-      // The effects' shaders run after the space's own wall shader.
-      wall: [
-        ...this.wallPrograms,
-        ...this.effects.ofKind('shader').map((e) => this.effectProgram(e)),
-      ],
+      wall: wallShaders,
       time: fx.time,
     });
   }
@@ -1216,13 +1236,10 @@ export class Wall {
     };
   }
 
-  /** Programs of the canvas effects that ask for a frame every rAF. */
-  private get canvasEffectsAnimates(): boolean {
-    return this.effects.ofKind('canvas').some((e) => e.animate === true);
-  }
-
   /** The compiled program of a shader effect, keyed by id and code, made once. */
   private effectPrograms = new Map<string, WebGLProgram>();
+  /** Shader effects whose compilation failed, with the message shown once. */
+  private failedEffectCode = new Map<string, string>();
 
   private effectProgram(effect: { id: string; code: string }): WebGLProgram {
     // The code is in the key, so a replaced effect compiles again and
@@ -1246,6 +1263,25 @@ export class Wall {
     program = result.program;
     this.effectPrograms.set(key, program);
     return program;
+  }
+
+  /**
+   * The same, but a failure is held once and rendered as no effect:
+   * the wall keeps running. The code is cleared when the effect's text
+   * changes, so a fix retries on its own.
+   */
+  private safeEffectProgram(effect: { id: string; code: string }): WebGLProgram | null {
+    const failedFor = this.failedEffectCode.get(effect.id);
+    if (failedFor === effect.code) return null;
+    if (failedFor !== undefined) this.failedEffectCode.delete(effect.id);
+    try {
+      return this.effectProgram(effect);
+    } catch (e) {
+      const error = e instanceof Error ? e.message : String(e);
+      this.failedEffectCode.set(effect.id, effect.code);
+      console.warn(`the shader effect "${effect.id}" was left out:`, error);
+      return null;
+    }
   }
 
   /** The public wall reads cool; the private wall reads warm. */

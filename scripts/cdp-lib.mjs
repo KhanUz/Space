@@ -12,7 +12,11 @@ const CHROME = 'google-chrome-stable';
 export async function launch({ width = 1280, height = 800, scale = 1 } = {}) {
   const profile = `/tmp/opencode/chrome-profile-${process.pid}-${Date.now() % 1e6}`;
   const chrome = spawn(CHROME, [
-    '--headless=new', '--disable-gpu', '--no-sandbox',
+    '--headless=new', '--no-sandbox',
+    // Headless has no window system; without a GL it gives no WebGL at
+    // all, and the wall needs it. SwiftShader is the software raster,
+    // the same path an iGPU-styled run lands close to.
+    '--use-gl=angle', '--use-angle=swiftshader',
     `--user-data-dir=${profile}`, '--remote-debugging-port=0', 'about:blank',
   ], { stdio: 'ignore' });
 

@@ -12,6 +12,17 @@ interface HTMLCanvasElement {
   onpaint: ((event: CanvasPaintEvent) => void) | null;
   /** Ask for the paint event to be called soon. */
   requestPaint(): void;
+  /**
+   * Tell the browser where a child of the canvas was drawn, so that
+   * clicks and screen readers find it there. Used when the canvas has a
+   * WebGL context; with a 2D context drawElementImage() does it.
+   */
+  updateElementGeometry(
+    element: Element,
+    options: { canvasTransform: DOMMatrixInit; preserveHitTestOrder?: boolean },
+  ): void;
+  /** Take a child out of hit testing, for example when it is no longer drawn. */
+  clearElementGeometry(element: Element): void;
 }
 
 interface CanvasRenderingContext2D {
@@ -21,4 +32,15 @@ interface CanvasRenderingContext2D {
    * canvas's paint event. Returns void in Chrome 157+.
    */
   drawElementImage(element: Element, dx: number, dy: number): void;
+}
+
+interface WebGL2RenderingContext {
+  /**
+   * Put the current rendering of an element into the bound texture, which
+   * must have storage already. The element must be a drawable child of
+   * the canvas that owns this context, and must have been painted once.
+   */
+  texElementSubImage2D(
+    target: GLenum, level: GLint, xoffset: GLint, yoffset: GLint, element: Element,
+  ): void;
 }

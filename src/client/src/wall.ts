@@ -11,21 +11,21 @@ import {
 } from './selection';
 import { cardClassName, cardMarkup } from './templates';
 import { sanitizeHtml } from './sanitize';
+import { WallGL, type CardDraw } from './gl';
+import {
+  CARD_SHADER_EXAMPLE, WALL_SHADER_EXAMPLE, splitShaders, compileEffect,
+  loadWallShader, saveWallShader,
+} from './shaders';
 
 // Two separate walls on one canvas: a public wall with an admin-set
 // layout, and a private wall the user edits. Spaces decides which one is
 // shown (see spaces.ts); this class draws and edits the active one.
 //
-// The wall itself (tint, grid, switch ring) is drawn with Canvas 2D, and
-// each card is an HTML element. Chrome 157+ draws those elements into the
-// canvas (the native path). Other browsers show the same elements in a
-// layer above the canvas (the overlay path).
-
-/** Chrome 157+ can draw HTML elements into a canvas. */
-export const HIC_NATIVE = 'drawElementImage' in CanvasRenderingContext2D.prototype;
-
-/** How cards are put on screen; see the top of the file. */
-export type RenderPath = 'native' | 'overlay';
+// The wall canvas has a WebGL context (see gl.ts) and holds the card
+// elements. Each frame, Chrome's picture of every visible card is put
+// into a texture and drawn through that card's shaders, then the grid,
+// selection and switch ring are added, and last the shader of the wall
+// runs over everything if the user wrote one (see shaders.ts).
 
 /**
  * What a drag on the wall does in the private wall: 'move' pans the wall
@@ -48,10 +48,19 @@ interface CardElement {
   y: number;
   w: number;
   h: number;
-  /** Overlay path: whether the element is hidden because it is off screen. */
-  offscreen: boolean;
-  /** Canvas path: whether the element takes clicks, which is only while it is drawn. */
+  /** Whether the element takes clicks, which is only while it is drawn. */
   drawn: boolean;
+  /** The card's picture, as last uploaded. Absent until the browser has painted the card. */
+  tex?: WebGLTexture;
+  /** The element or its size changed after the last upload. */
+  stale: boolean;
+  /** The shaders of the card, compiled. One pass each, in order. */
+  programs: WebGLProgram[];
+  shaderCode: string;
+  /** Whether the browser was told where the card is drawn. */
+  placed: boolean;
+  /** The last position told to the browser, to skip calls that repeat it. */
+  placedAt: string;
 }
 
 /** Largest card span in cells; keep in step with resizeCard(). */
@@ -62,17 +71,23 @@ const MAX_SPAN_Y = MAX_CARD_H;
 const FADE_MS = 260;
 
 export class Wall {
+  /** The tint, grid and the fill of the selection, under the cards. */
   private ctx: CanvasRenderingContext2D;
+  private under: HTMLCanvasElement;
+  /** The outline of the selection and the switch ring, over the cards. */
+  private octx: CanvasRenderingContext2D;
+  private over: HTMLCanvasElement;
+  private gl: WallGL;
   private cam: Camera;
   private spaces: Spaces;
   private stage: HTMLElement;
-  private overlay: HTMLElement;
   private index = new SpatialIndex<Block>();
   /** Same cards as the index, for hit tests that span more than one cell. */
   private blocks: Block[] = [];
   /** One HTML element per card of the active wall. */
   private elements = new Map<string, CardElement>();
-  private path: RenderPath;
+  /** The shader of the wall shown, compiled, and the text it came from. */
+  private wallProgram: WebGLProgram | null = null;
   private privateCards: LayoutCard[];
   private hover: string | null = null;
   private dragging: { id: string; offCx: number; offCy: number } | null = null;
@@ -87,23 +102,28 @@ export class Wall {
   private putButton!: HTMLButtonElement;
   private colsInput!: HTMLInputElement;
   private rowsInput!: HTMLInputElement;
+  private cardShaderInput!: HTMLTextAreaElement;
+  private cardShaderButton!: HTMLButtonElement;
+  private wallShaderInput!: HTMLTextAreaElement;
   private dirty = true;
   private fade = 0;
   private lastFrame = 0;
   private lastProgress = 0;
+  private started = performance.now();
 
   constructor(
     private canvas: HTMLCanvasElement,
     private hud: HTMLElement,
   ) {
-    const ctx = canvas.getContext('2d');
-    if (!ctx) throw new Error('2D context unavailable');
-    this.ctx = ctx;
+    this.under = document.createElement('canvas');
+    this.over = document.createElement('canvas');
+    this.ctx = this.under.getContext('2d') as CanvasRenderingContext2D;
+    this.octx = this.over.getContext('2d') as CanvasRenderingContext2D;
+    this.gl = new WallGL(canvas);
     this.hud = hud;
     this.stage = document.getElementById('stage') as HTMLElement;
-    this.overlay = document.getElementById('wall-overlay') as HTMLElement;
-    this.path = HIC_NATIVE ? 'native' : 'overlay';
-    this.stage.classList.toggle('hic-native', this.path === 'native');
+    // The stylesheet lets drawn cards take clicks (cards.css).
+    this.stage.classList.add('hic-native');
 
     // Input is taken on the stage, which contains the canvas and the card
     // layer, so cards behave the same on both paths.
@@ -114,8 +134,13 @@ export class Wall {
     this.cam.onUserZoom = (dir) => this.spaces.userZoom(dir);
     this.privateCards = loadPrivateLayout();
 
-    // Native path: the browser calls this when the canvas should repaint.
-    if (HIC_NATIVE) canvas.onpaint = () => this.draw();
+    // The browser clears the canvas whenever it paints the cards, and
+    // then calls this. So each frame is drawn here: the cards' pictures
+    // are taken first, because that is when they are current.
+    canvas.onpaint = (e) => {
+      this.uploadCards(e);
+      this.render();
+    };
 
     this.rebuildIndex();
     this.attachResize();
@@ -141,11 +166,6 @@ export class Wall {
     this.dirty = true;
   }
 
-  /** Where card elements live on the current path: inside the canvas, or in the layer above it. */
-  private cardHost(): HTMLElement {
-    return this.path === 'native' ? this.canvas : this.overlay;
-  }
-
   /** Keep one element per card, sized to the card and showing its current content. */
   private syncCardElements(): void {
     const live = new Set<string>();
@@ -160,17 +180,22 @@ export class Wall {
         el.setAttribute('drawable', '');
         el.className = className;
         el.innerHTML = markup;
-        this.cardHost().append(el);
-        entry = { el, markup, className, x: 0, y: 0, w: 0, h: 0, offscreen: false, drawn: false };
+        this.canvas.append(el);
+        entry = {
+          el, markup, className, x: 0, y: 0, w: 0, h: 0, drawn: false,
+          stale: true, programs: [], shaderCode: '', placed: false, placedAt: '',
+        };
         this.elements.set(card.id, entry);
       }
       if (entry.markup !== markup) {
         entry.el.innerHTML = markup;
         entry.markup = markup;
+        entry.stale = true;
       }
       if (entry.className !== className) {
         entry.el.className = className;
         entry.className = className;
+        entry.stale = true;
       }
       entry.x = card.cx * CELL_W;
       entry.y = card.cy * CELL_H;
@@ -181,13 +206,56 @@ export class Wall {
         entry.el.style.height = `${h}px`;
         entry.w = w;
         entry.h = h;
+        entry.stale = true;
+      }
+      const code = card.shaders ?? '';
+      if (code !== entry.shaderCode) {
+        entry.shaderCode = code;
+        entry.programs = this.compileShaders(code);
       }
     }
     for (const [id, entry] of this.elements) {
       if (live.has(id)) continue;
       entry.el.remove();
+      if (entry.tex) this.gl.release(entry.tex);
+      this.canvas.clearElementGeometry(entry.el);
       this.elements.delete(id);
     }
+    this.dirty = true;
+  }
+
+  /** Compile the shaders of a card. One that does not compile is left out and reported in the console. */
+  private compileShaders(code: string): WebGLProgram[] {
+    const programs: WebGLProgram[] = [];
+    for (const part of splitShaders(code)) {
+      const result = compileEffect(this.gl.gl, part);
+      if ('program' in result) programs.push(result.program);
+      else console.warn('a card shader was left out:', result.error);
+    }
+    return programs;
+  }
+
+  /**
+   * Take the browser's picture of every card that is new or has changed
+   * since the last paint. A card the browser has not painted yet is
+   * asked for again.
+   */
+  private uploadCards(event: CanvasPaintEvent): void {
+    const changed = event.changedElements;
+    let waiting = false;
+    for (const entry of this.elements.values()) {
+      const touched = changed.some((el) => el === entry.el || entry.el.contains(el));
+      if (entry.tex && !entry.stale && !touched) continue;
+      if (!entry.tex) entry.tex = this.gl.createTexture();
+      try {
+        this.gl.upload(entry.tex, entry.el, entry.w, entry.h);
+        entry.stale = false;
+      } catch {
+        waiting = true; // no picture of the card yet
+      }
+    }
+    this.dirty = true;
+    if (waiting) this.canvas.requestPaint();
   }
 
   private onSpaceChange(): void {
@@ -200,26 +268,31 @@ export class Wall {
     this.stage.style.cursor = 'default';
     this.fade = 1;
     this.rebuildIndex();
+    const wallShader = loadWallShader(this.spaces.current);
+    this.setWallShader(wallShader, false);
+    this.wallShaderInput.value = wallShader ?? '';
     this.updateHtmlBox();
   }
 
-  /** Switch how cards are put on screen. The card elements move between the canvas and the layer. */
-  private setRenderPath(path: RenderPath): void {
-    if (path === this.path) return;
-    this.path = path;
-    this.stage.classList.toggle('hic-native', path === 'native');
-    const host = this.cardHost();
-    for (const entry of this.elements.values()) {
-      entry.el.classList.remove('is-offscreen');
-      entry.offscreen = false;
-      // Whether a card takes clicks is decided again on the path it enters.
-      entry.el.classList.remove('is-drawn');
-      entry.drawn = false;
-      entry.el.style.transform = '';
-      host.append(entry.el);
+  /**
+   * Give the wall shown a shader. The text is compiled at once, so a
+   * shader that does not compile is refused with the compiler's message
+   * and the wall keeps the shader it had.
+   */
+  private setWallShader(code: string | null, save: boolean): { error?: string } {
+    let program: WebGLProgram | null = null;
+    if (code !== null) {
+      const parts = splitShaders(code);
+      if (parts.length > 0) {
+        const result = compileEffect(this.gl.gl, parts[parts.length - 1]);
+        if ('error' in result) return { error: result.error };
+        program = result.program;
+      }
     }
-    this.overlay.style.opacity = '1';
+    this.wallProgram = program;
+    if (save) saveWallShader(this.spaces.current, program ? code : null);
     this.dirty = true;
+    return {};
   }
 
   // ---- sizing ----
@@ -232,6 +305,8 @@ export class Wall {
       const rect = this.canvas.getBoundingClientRect();
       this.canvas.width = Math.max(1, Math.round(rect.width));
       this.canvas.height = Math.max(1, Math.round(rect.height));
+      this.under.width = this.over.width = this.canvas.width;
+      this.under.height = this.over.height = this.canvas.height;
       this.dirty = true;
     };
     new ResizeObserver(fit).observe(this.canvas);
@@ -412,6 +487,10 @@ export class Wall {
       'width: 300px', 'max-height: calc(100vh - 24px)', 'overflow-y: auto',
     ].join(';');
 
+    const box = 'display:block;width:100%;box-sizing:border-box;margin-top:4px;padding:4px;resize:vertical;font:12px/1.4 ui-monospace,monospace;color:#c9d1d9;background:#0d1117;border:1px solid #21262d;border-radius:4px';
+    // A multi-line example as the placeholder of a text box.
+    const shaderPlaceholder = (code: string) =>
+      code.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/\n/g, '&#10;');
     const slider = (id: string, label: string, min: number, max: number, step: number) => `
       <label style="display:block;margin-top:4px">${label} <span id="${id}-value"></span>
         <input id="${id}" type="range" min="${min}" max="${max}" step="${step}" style="width:100%">
@@ -439,14 +518,6 @@ export class Wall {
       <div id="hud-row-commit">${slider('hud-commit', 'keep zooming for', 80, 1000, 10)}</div>
       <div id="hud-hint" style="margin-top:6px;color:#6e7681"></div>
       <div style="margin-top:8px;border-top:1px solid #21262d;padding-top:6px">
-        cards drawn:
-        <span style="display:inline-flex;gap:6px">
-          <button id="hud-native">into canvas</button>
-          <button id="hud-overlay">as a layer</button>
-        </span>
-        <div id="hud-path-note" style="color:#6e7681"></div>
-      </div>
-      <div style="margin-top:8px;border-top:1px solid #21262d;padding-top:6px">
         <b>put HTML in a selection</b> <span id="hud-target" style="color:#6e7681"></span>
         <div style="display:flex;align-items:center;gap:6px;margin-top:4px">
           tool:
@@ -461,10 +532,28 @@ export class Wall {
             style="width:48px">
         </div>
         <textarea id="hud-html" rows="4" spellcheck="false"
-          placeholder="&lt;h3&gt;Hello&lt;/h3&gt;&lt;p&gt;Your HTML&lt;/p&gt;"
-          style="display:block;width:100%;box-sizing:border-box;margin-top:4px;padding:4px;resize:vertical;font:12px/1.4 ui-monospace,monospace;color:#c9d1d9;background:#0d1117;border:1px solid #21262d;border-radius:4px"></textarea>
+          placeholder="&lt;h3&gt;Hello&lt;/h3&gt;&lt;p&gt;Your HTML&lt;/p&gt;" style="${box}"></textarea>
         <button id="hud-put" style="margin-top:4px;width:100%">put in the selected cells</button>
         <div style="color:#6e7681">on your wall only: with the select tool, drag over cells (up to ${MAX_CARD_W} × ${MAX_CARD_H}); the HTML becomes one card of that size</div>
+      </div>
+      <div style="margin-top:8px;border-top:1px solid #21262d;padding-top:6px">
+        <b>shader on a card</b>
+        <textarea id="hud-card-shader" rows="7" spellcheck="false" placeholder="${shaderPlaceholder(CARD_SHADER_EXAMPLE)}"
+          style="${box}"></textarea>
+        <button id="hud-card-put" style="margin-top:4px;width:100%">apply to the card at the selection</button>
+        <div id="hud-card-note" style="color:#e3b341;white-space:pre-wrap"></div>
+        <div style="color:#6e7681">on your wall only. Write <code>vec4 effect(vec2 uv, vec4 color, float time)</code>; <code>pick(uv)</code> reads any point of the card. Several shaders in a row: separate them with a line of <code>---</code>.</div>
+      </div>
+      <div style="margin-top:8px;border-top:1px solid #21262d;padding-top:6px">
+        <b>shader on the whole wall</b>
+        <textarea id="hud-wall-shader" rows="7" spellcheck="false" placeholder="${shaderPlaceholder(WALL_SHADER_EXAMPLE)}"
+          style="${box}"></textarea>
+        <div style="display:flex;gap:6px;margin-top:4px">
+          <button id="hud-wall-put" style="flex:1">apply to this wall</button>
+          <button id="hud-wall-clear">remove</button>
+        </div>
+        <div id="hud-wall-note" style="color:#e3b341;white-space:pre-wrap"></div>
+        <div style="color:#6e7681">runs over the grid and every card. One function; <code>pick(uv)</code> reads any point of the wall.</div>
       </div>`;
     document.body.appendChild(wrap);
 
@@ -516,25 +605,6 @@ export class Wall {
     $('hud-public').addEventListener('click', () => this.spaces.goTo('public'));
     $('hud-private').addEventListener('click', () => this.spaces.goTo('private'));
 
-    // Render path: the native one only where the browser has it.
-    const native = $('hud-native') as HTMLButtonElement;
-    const overlay = $('hud-overlay') as HTMLButtonElement;
-    native.disabled = !HIC_NATIVE;
-    const showPath = () => {
-      native.style.fontWeight = this.path === 'native' ? '700' : '400';
-      overlay.style.fontWeight = this.path === 'overlay' ? '700' : '400';
-      $('hud-path-note').textContent = HIC_NATIVE ? '' : 'this browser cannot draw into the canvas';
-    };
-    native.addEventListener('click', () => {
-      this.setRenderPath('native');
-      showPath();
-    });
-    overlay.addEventListener('click', () => {
-      this.setRenderPath('overlay');
-      showPath();
-    });
-    showPath();
-
     this.htmlInput = $('hud-html') as HTMLTextAreaElement;
     this.putButton = $('hud-put') as HTMLButtonElement;
     this.putButton.addEventListener('click', () => this.putHtml());
@@ -556,6 +626,22 @@ export class Wall {
     this.rowsInput = $('hud-rows') as HTMLInputElement;
     this.colsInput.addEventListener('input', size);
     this.rowsInput.addEventListener('input', size);
+
+    this.cardShaderInput = $('hud-card-shader') as HTMLTextAreaElement;
+    this.cardShaderButton = $('hud-card-put') as HTMLButtonElement;
+    this.cardShaderButton.addEventListener('click', () => this.putCardShader());
+    this.wallShaderInput = $('hud-wall-shader') as HTMLTextAreaElement;
+    const wallNote = $('hud-wall-note');
+    const applyWall = (code: string | null) => {
+      const result = this.setWallShader(code, true);
+      if (!('error' in result)) this.wallShaderInput.value = code ?? '';
+      wallNote.textContent = 'error' in result
+        ? `not applied, the shader does not compile:\n${result.error}`
+        : '';
+    };
+    $('hud-wall-put').addEventListener('click', () => applyWall(this.wallShaderInput.value));
+    $('hud-wall-clear').addEventListener('click', () => applyWall(null));
+    this.wallShaderInput.value = loadWallShader(this.spaces.current) ?? '';
     this.tool = 'select';
     this.setTool('move');
     this.updateHtmlBox();
@@ -582,6 +668,43 @@ export class Wall {
     this.rebuildIndex();
   }
 
+  /** Give the shader in the box to the card at the selection of the private wall. */
+  private putCardShader(): void {
+    const note = document.getElementById('hud-card-note')!;
+    const card = this.cardAtSelection();
+    if (!card) {
+      note.textContent = 'select a cell of a card on your wall first';
+      return;
+    }
+    const code = this.cardShaderInput.value.trim();
+    const parts = splitShaders(code);
+    // Every shader is tried now, so a mistake is reported when it is made.
+    for (const part of parts) {
+      const result = compileEffect(this.gl.gl, part);
+      if ('error' in result) {
+        note.textContent = `not applied, a shader does not compile:\n${result.error}`;
+        return;
+      }
+    }
+    this.privateCards = this.privateCards.map((c) =>
+      c === card ? { ...c, shaders: code === '' ? undefined : code } : c);
+    savePrivateLayout(this.privateCards);
+    this.rebuildIndex();
+    note.textContent = code === ''
+      ? `removed from ${card.label}`
+      : `${parts.length} shader${parts.length > 1 ? 's' : ''} on ${card.label} (${card.wCells}x${card.hCells})`;
+  }
+
+  /** The card that covers the top-left cell of the selection, if there is one. */
+  private cardAtSelection(): LayoutCard | null {
+    if (this.spaces.current !== 'private' || !this.selection) return null;
+    const s = this.selection;
+    return this.blocks.find(
+      (b) => s.x >= b.card.cx && s.x < b.card.cx + b.card.wCells &&
+        s.y >= b.card.cy && s.y < b.card.cy + b.card.hCells,
+    )?.card ?? null;
+  }
+
   /** Keep the "put HTML in a selection" controls in step with the selection and the wall shown. */
   private updateHtmlBox(): void {
     const onPrivateWall = this.spaces.current === 'private';
@@ -599,6 +722,16 @@ export class Wall {
       ? 'merge into one card'
       : 'put in the selected cell';
     this.putButton.title = onPrivateWall ? '' : 'switch to your wall first';
+
+    // The shader box shows the shaders of the card at the selection.
+    const card = this.cardAtSelection();
+    this.cardShaderButton.disabled = !card;
+    this.cardShaderButton.textContent = card
+      ? `apply to ${card.label} (${card.wCells}x${card.hCells})`
+      : 'apply to the card at the selection';
+    if (document.activeElement !== this.cardShaderInput) {
+      this.cardShaderInput.value = card?.shaders ?? '';
+    }
   }
 
   private updateHudLive(): void {
@@ -638,38 +771,71 @@ export class Wall {
     }
 
     this.updateHudLive();
+    // A shader that animates needs a new frame all the time.
+    if (this.wallProgram || [...this.elements.values()].some((e) => e.drawn && e.programs.length > 0)) {
+      this.dirty = true;
+    }
     if (this.dirty) {
       this.dirty = false;
-      if (this.path === 'native') {
-        // The browser paints, then calls onpaint, which redraws everything.
-        this.markDrawnCards();
-        this.canvas.requestPaint();
-      } else {
-        this.draw();
-        this.placeCards();
-      }
+      this.markDrawnCards();
+      // The frame itself is drawn when the browser paints (canvas.onpaint).
+      this.canvas.requestPaint();
     }
     requestAnimationFrame(this.loop);
   }
 
   // ---- rendering ----
 
-  /** The wall and, on the native path, the cards. On that path this runs inside the paint event. */
-  private draw(): void {
-    const { ctx, cam, canvas } = this;
-    ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
+  /** Draw one frame: the pictures under and over the cards, the cards through their shaders, and the shader of the wall. */
+  private render(): void {
+    const { ctx, octx, cam, under, over } = this;
+    this.markDrawnCards();
 
+    ctx.clearRect(0, 0, under.width, under.height);
     this.drawTint();
     this.drawGrid();
     this.drawSelection();
-    if (this.path === 'native') this.paintCards();
+
+    octx.clearRect(0, 0, over.width, over.height);
     this.drawSelection(true);
     this.drawSwitchRing();
-    if (this.fade > 0) {
-      ctx.fillStyle = `rgba(13, 17, 23, ${this.fade})`;
-      ctx.fillRect(0, 0, cam.vw, cam.vh);
+
+    // A card the browser has not painted yet has no picture, and is
+    // left out until the next paint.
+    const cards: CardDraw[] = [];
+    const placed = new Set<CardElement>();
+    for (const c of this.visibleCards()) {
+      if (!c.tex || c.stale) continue;
+      const p = cam.worldToScreen(c.x, c.y);
+      cards.push({
+        tex: c.tex, texW: Math.ceil(c.w), texH: Math.ceil(c.h),
+        x: p.x, y: p.y, w: c.w * cam.zoom, h: c.h * cam.zoom,
+        programs: c.programs,
+      });
+      // Tell the browser where the card is drawn, so clicks on it reach it.
+      const at = `${p.x},${p.y},${cam.zoom}`;
+      if (c.placedAt !== at) {
+        this.canvas.updateElementGeometry(c.el, {
+          canvasTransform: new DOMMatrix().translate(p.x, p.y).scale(cam.zoom),
+        });
+        c.placedAt = at;
+        c.placed = true;
+      }
+      placed.add(c);
     }
+    for (const c of this.elements.values()) {
+      if (c.placed && !placed.has(c)) {
+        this.canvas.clearElementGeometry(c.el);
+        c.placed = false;
+        c.placedAt = '';
+      }
+    }
+
+    this.gl.render({
+      under, over, fade: this.fade, cards,
+      wall: this.wallProgram,
+      time: (performance.now() - this.started) / 1000,
+    });
   }
 
   /** The public wall reads cool; the private wall reads warm. */
@@ -712,13 +878,16 @@ export class Wall {
 
   /**
    * The selected cells. Drawn twice: first a fill under the cards, then
-   * (with `frame`) the outline and the size, over them. Cells that a card
+   * (with `frame`) the outline and the size, over them. The two draws go
+   * to different pictures, so the frame is taken from the over picture. Cells that a card
    * covers are marked, because putting HTML there replaces that card.
    */
   private drawSelection(frame = false): void {
     const s = this.selection;
     if (!s) return;
-    const { ctx, cam } = this;
+    // The fill lies under the cards; the marks, outline and tag over them.
+    const ctx = frame ? this.octx : this.ctx;
+    const { cam } = this;
     // The private wall reads warm, as in drawTint(); elsewhere the selection is only a clicked cell.
     const warm = this.spaces.current === 'private';
     const accent = warm ? '255, 190, 110' : '88, 166, 255';
@@ -803,7 +972,7 @@ export class Wall {
   }
 
   /**
-   * Canvas path: only the cards about to be drawn take clicks. Chrome
+   * Only the cards about to be drawn take clicks. Chrome
    * leaves a card's click area where it was last drawn, so a card that
    * has left the screen has to be switched off, or it would still take
    * clicks where it used to be.
@@ -818,42 +987,12 @@ export class Wall {
     }
   }
 
-  /** Native path: draw each visible card where its cell is on screen. */
-  private paintCards(): void {
-    const { ctx, cam } = this;
-    for (const c of this.visibleCards()) {
-      const p = cam.worldToScreen(c.x, c.y);
-      ctx.save();
-      ctx.translate(p.x, p.y);
-      ctx.scale(cam.zoom, cam.zoom);
-      ctx.drawElementImage(c.el, 0, 0);
-      ctx.restore();
-    }
-  }
-
-  /** Overlay path: move each card element to where its cell is on screen. */
-  private placeCards(): void {
-    const { cam } = this;
-    const visible = new Set(this.visibleCards());
-    for (const c of this.elements.values()) {
-      const off = !visible.has(c);
-      if (off !== c.offscreen) {
-        c.el.classList.toggle('is-offscreen', off);
-        c.offscreen = off;
-      }
-      if (off) continue;
-      const p = cam.worldToScreen(c.x, c.y);
-      c.el.style.transform = `translate(${p.x}px, ${p.y}px) scale(${cam.zoom})`;
-    }
-    // The switch fade covers the canvas, so the layer above it fades too.
-    this.overlay.style.opacity = String(1 - this.fade);
-  }
-
   /** Ring that fills while the user keeps zooming towards a switch. */
   private drawSwitchRing(): void {
     const p = this.spaces.progress;
     if (p <= 0) return;
-    const { ctx, cam } = this;
+    const ctx = this.octx;
+    const { cam } = this;
     const cx = cam.vw / 2;
     const cy = cam.vh / 2;
     const r = Math.min(cam.vw, cam.vh) * 0.16;

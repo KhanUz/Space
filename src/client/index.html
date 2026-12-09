@@ -27,13 +27,6 @@
         height: 100%;
         display: block;
       }
-      /* Cards on the layer path (browsers that cannot draw into a canvas). */
-      #wall-overlay {
-        position: absolute;
-        inset: 0;
-        overflow: hidden;
-        pointer-events: none;
-      }
       #hud {
         position: fixed;
         left: 12px;
@@ -51,11 +44,10 @@
     </style>
   </head>
   <body>
-    <!-- content="drawable" and layoutsubtree let Chrome 157+ draw the
-         canvas's children into it (the second is for older Chromium). -->
+    <!-- content="drawable" lets Chrome 157+ hand the canvas's children to
+         the WebGL context of the canvas (see gl.ts). -->
     <div id="stage">
-      <canvas id="wall" content="drawable" layoutsubtree></canvas>
-      <div id="wall-overlay"></div>
+      <canvas id="wall" content="drawable"></canvas>
     </div>
     <div id="hud"></div>
     <script type="module" src="./src/main.ts"></script>

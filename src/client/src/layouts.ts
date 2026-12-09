@@ -26,6 +26,11 @@ export interface LayoutCard {
    * in sanitize.ts when it is saved and again before it is rendered.
    */
   html?: string;
+  /**
+   * Shaders the user wrote for this card on their own wall: one or more
+   * GLSL functions, separated by a line of "---" (see shaders.ts).
+   */
+  shaders?: string;
 }
 
 // ---- Public layout (admin-defined, hardcoded rect for now) ----

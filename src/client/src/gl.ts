@@ -1,0 +1,281 @@
+import { compilePlain } from './shaders';
+
+// The WebGL side of the wall.
+//
+// The wall canvas has a WebGL 2 context and holds the card elements. That
+// is what lets a shader run on a single card: Chrome uploads an element
+// only to the canvas around it (texElementSubImage2D).
+//
+// A frame is put together in this order, each step over the last:
+//   1. the under picture (tint, grid, the fill of the selection)
+//   2. every visible card, each through its own shaders, or none
+//   3. the over picture (outline of the selection, switch ring)
+//   4. the fade to the colour of the page when the space switches
+//   5. the shader of the wall, if there is one, over everything
+//
+// Colours are premultiplied everywhere on the way, so pictures join with
+// one blend setting. pick() in shaders.ts reads every picture with its
+// top row at uv.y = 0, and the `flip` argument of pass() says how the
+// texture in front of it is stored: 1 for the browser's picture of a
+// card, a copy of a 2D canvas and the finished scene, 0 for the picture
+// between two shaders of a card. (These are the values that show every
+// card the right way up.)
+
+export interface CardDraw {
+  tex: WebGLTexture;
+  /** Size of the card's texture, in pixels. */
+  texW: number;
+  texH: number;
+  /** Top-left corner and size on screen, in pixels. */
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  programs: WebGLProgram[];
+}
+
+export interface Frame {
+  under: CanvasImageSource;
+  over: CanvasImageSource;
+  fade: number;
+  cards: CardDraw[];
+  /** The shader of the wall, or null for none. */
+  wall: WebGLProgram | null;
+  /** Seconds, for shaders that animate. */
+  time: number;
+}
+
+/** A picture a pass can draw into. */
+interface Target {
+  fb: WebGLFramebuffer;
+  tex: WebGLTexture;
+  w: number;
+  h: number;
+}
+
+export class WallGL {
+  readonly gl: WebGL2RenderingContext;
+  private plain: WebGLProgram;
+  private buffer: WebGLBuffer;
+  /** The under and over pictures, as textures of the size of the canvas. */
+  private under!: Target;
+  private over!: Target;
+  /** The finished wall, before the shader of the wall. */
+  private scene: Target | null = null;
+  /** Pictures between the shaders of a card. Two, used in turn. */
+  private scratch: Target[] = [];
+  /** Size each texture was last given, so a texture is not given storage again at every upload. */
+  private texSize = new WeakMap<WebGLTexture, string>();
+
+  constructor(private canvas: HTMLCanvasElement) {
+    const gl = canvas.getContext('webgl2', { alpha: true, premultipliedAlpha: true });
+    if (!gl) throw new Error('WebGL 2 is unavailable, so the wall cannot be drawn');
+    this.gl = gl;
+    this.plain = compilePlain(gl);
+    this.buffer = gl.createBuffer() as WebGLBuffer;
+    this.under = this.makeTarget(1, 1);
+    this.over = this.makeTarget(1, 1);
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+  }
+
+  /** An empty texture for a card. Its content is put in by upload(). */
+  createTexture(): WebGLTexture {
+    const { gl } = this;
+    const tex = gl.createTexture() as WebGLTexture;
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    return tex;
+  }
+
+  /**
+   * Put the current rendering of an element into a texture. The element
+   * must be a drawable child of the canvas and must have been painted
+   * once; until then Chrome has no picture of it and throws.
+   */
+  upload(tex: WebGLTexture, el: Element, w: number, h: number): void {
+    // The browser's picture is at least as large as the element, in whole
+    // pixels, and does not fit a texture that is smaller.
+    w = Math.ceil(w);
+    h = Math.ceil(h);
+    const { gl } = this;
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    if (this.texSize.get(tex) !== `${w}x${h}`) {
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+      this.texSize.set(tex, `${w}x${h}`);
+    }
+    gl.texElementSubImage2D(gl.TEXTURE_2D, 0, 0, 0, el);
+  }
+
+  /** Make a texture the size of a card again, for when the card grew. */
+  release(tex: WebGLTexture): void {
+    this.gl.deleteTexture(tex);
+  }
+
+  /** Draw one frame (see the top of the file). */
+  render(frame: Frame): void {
+    const { gl, canvas } = this;
+    const vw = canvas.width;
+    const vh = canvas.height;
+
+    // Everything goes into a picture first when the wall has a shader.
+    const base: Target | null = frame.wall ? this.ensureScene(vw, vh) : null;
+    this.useTarget(base, vw, vh);
+    gl.clearColor(0, 0, 0, 0);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+
+    this.putPicture(this.under, frame.under, vw, vh);
+    this.pass(this.plain, this.under.tex, vw, vh, 1, null, frame);
+
+    // Cards, each through its shaders.
+    for (const card of frame.cards) {
+      let from = { tex: card.tex, w: card.texW, h: card.texH };
+      let fromFlip = 1; // the browser's picture of the card
+      const last = card.programs.length - 1;
+      for (let i = 0; i < last; i++) {
+        // Every shader but the last draws into a picture of the card's
+        // own size, which the next shader reads.
+        const to = this.scratchAt(i, card.texW, card.texH);
+        this.useTarget(to, card.texW, card.texH);
+        gl.clearColor(0, 0, 0, 0);
+        gl.clear(gl.COLOR_BUFFER_BIT);
+        this.pass(card.programs[i], from.tex, from.w, from.h, fromFlip, null, frame);
+        from = to;
+        fromFlip = 0; // a picture WebGL drew
+      }
+      this.useTarget(base, vw, vh);
+      const rect = [card.x, card.y, card.w, card.h];
+      this.pass(
+        last >= 0 ? card.programs[last] : this.plain,
+        from.tex, from.w, from.h, fromFlip, rect, frame,
+      );
+    }
+
+    this.putPicture(this.over, frame.over, vw, vh);
+    this.pass(this.plain, this.over.tex, vw, vh, 1, null, frame, frame.fade);
+    if (frame.wall && base) {
+      this.useTarget(null, vw, vh);
+      gl.clearColor(0, 0, 0, 0);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+      this.pass(frame.wall, base.tex, vw, vh, 1, null, frame);
+    }
+  }
+
+  // ---- helpers ----
+
+  /**
+   * Copy a 2D canvas into a texture of the same size. The copy is asked
+   * for with colours premultiplied, as every picture on the way is.
+   */
+  private putPicture(target: Target, source: CanvasImageSource, w: number, h: number): void {
+    const { gl } = this;
+    if (target.w !== w || target.h !== h) {
+      this.drop(target);
+      Object.assign(target, this.makeTarget(w, h));
+    }
+    gl.bindTexture(gl.TEXTURE_2D, target.tex);
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, source as TexImageSource);
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+  }
+
+  /** The picture the wall is drawn into before its own shader runs. */
+  private ensureScene(w: number, h: number): Target {
+    if (!this.scene || this.scene.w !== w || this.scene.h !== h) {
+      if (this.scene) this.drop(this.scene);
+      this.scene = this.makeTarget(w, h);
+    }
+    return this.scene;
+  }
+
+  /** The i-th picture between a card's shaders. Consecutive shaders use different ones. */
+  private scratchAt(i: number, w: number, h: number): Target {
+    while (this.scratch.length <= i % 2) this.scratch.push(this.makeTarget(1, 1));
+    const target = this.scratch[i % 2];
+    if (target.w !== w || target.h !== h) {
+      this.drop(target);
+      this.scratch[i % 2] = this.makeTarget(w, h);
+    }
+    return this.scratch[i % 2];
+  }
+
+  private makeTarget(w: number, h: number): Target {
+    const { gl } = this;
+    const tex = gl.createTexture() as WebGLTexture;
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    const fb = gl.createFramebuffer() as WebGLFramebuffer;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    return { fb, tex, w, h };
+  }
+
+  private drop(target: Target): void {
+    this.gl.deleteFramebuffer(target.fb);
+    this.gl.deleteTexture(target.tex);
+  }
+
+  /** Draw the next pass into a picture, or to the screen for null. */
+  private useTarget(target: Target | null, w: number, h: number): void {
+    const { gl } = this;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, target ? target.fb : null);
+    gl.viewport(0, 0, w, h);
+  }
+
+  /**
+   * Draw a texture through a program. With `rect` the texture covers that
+   * part of the target (in its pixels, y downwards); without it covers
+   * the whole target.
+   */
+  private pass(
+    program: WebGLProgram,
+    tex: WebGLTexture,
+    texW: number,
+    texH: number,
+    flip: number,
+    rect: number[] | null,
+    frame: Frame,
+    fade = 0,
+  ): void {
+    const { gl, canvas } = this;
+    let quad: Float32Array;
+    if (rect) {
+      const [x, y, w, h] = rect;
+      const l = (x / canvas.width) * 2 - 1;
+      const r = ((x + w) / canvas.width) * 2 - 1;
+      const t = 1 - (y / canvas.height) * 2;
+      const b = 1 - ((y + h) / canvas.height) * 2;
+      quad = new Float32Array([l, b, 0, 1, r, b, 1, 1, l, t, 0, 0, r, t, 1, 0]);
+    } else {
+      quad = new Float32Array([-1, -1, 0, 1, 1, -1, 1, 1, -1, 1, 0, 0, 1, 1, 1, 0]);
+    }
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.buffer);
+    gl.bufferData(gl.ARRAY_BUFFER, quad, gl.DYNAMIC_DRAW);
+    gl.useProgram(program);
+    const stride = 16;
+    const aPos = gl.getAttribLocation(program, 'aPos');
+    const aCorner = gl.getAttribLocation(program, 'aCorner');
+    gl.enableVertexAttribArray(aPos);
+    gl.vertexAttribPointer(aPos, 2, gl.FLOAT, false, stride, 0);
+    gl.enableVertexAttribArray(aCorner);
+    gl.vertexAttribPointer(aCorner, 2, gl.FLOAT, false, stride, 8);
+
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.uniform1i(gl.getUniformLocation(program, 'source'), 0);
+    gl.uniform1f(gl.getUniformLocation(program, 'time'), frame.time);
+    gl.uniform2f(gl.getUniformLocation(program, 'size'), texW, texH);
+    gl.uniform1f(gl.getUniformLocation(program, 'uFade'), fade);
+    gl.uniform1f(gl.getUniformLocation(program, 'uFlip'), flip);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+  }
+}

@@ -1,5 +1,5 @@
-/* Cards: the same elements on both render paths. Chrome 157+ draws them
-   into the canvas; other browsers show them in a layer above it.
+/* Cards: HTML elements inside the wall canvas. Chrome takes a picture
+   of each, and the wall's WebGL context draws it (gl.ts).
    A card is laid out at its size at normal scale, one cell being
    162 x 100 px, and the camera scales the finished rendering. Nothing may
    stick out of a card: the canvas path clips at its border box. */
@@ -148,20 +148,14 @@
   box-shadow: inset 0 0 0 2px rgba(240, 246, 252, 0.9);
 }
 
-.card.is-offscreen {
-  visibility: hidden;
-}
-
 /* ---- pointer input ---- */
 
-/* The wall handles pointer input on the stage that holds the canvas. On the
-   layer path cards let it pass through, and only links take it themselves.
+/* The wall handles pointer input on the stage that holds the canvas.
+   Chrome knows where a card is drawn only because the wall tells it
+   (updateElementGeometry), and leaves that place when the card is no
+   longer drawn. So a card takes clicks only while it is drawn: the wall
+   gives drawn cards the class is-drawn. */
 
-   On the canvas path Chrome keeps each card's click area where it was last
-   drawn, and leaves it there when the card is no longer drawn (for example
-   after it moved off screen). So there a card takes clicks only while it is
-   drawn: the wall gives drawn cards the class is-drawn. Links follow their
-   card, so nothing invisible stays clickable. */
 .card {
   pointer-events: none;
 }

@@ -7,7 +7,10 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
-    "check": "tsc --noEmit"
+    "check": "tsc --noEmit",
+    "verify": "node scripts/verify-build.mjs && node scripts/verify-select.mjs",
+    "verify:build": "node scripts/verify-build.mjs",
+    "verify:select": "node scripts/verify-select.mjs"
   },
   "devDependencies": {
     "typescript": "^5.6.0",

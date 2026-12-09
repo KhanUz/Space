@@ -5,4 +5,6 @@ uploads/
 .env
 .env.*
 *.log
+# screenshots of the last build check
+dist/verify-*.png
 .DS_Store

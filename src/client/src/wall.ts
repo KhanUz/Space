@@ -55,6 +55,11 @@ interface CardElement {
   tex?: WebGLTexture;
   /** The element or its size changed after the last upload. */
   stale: boolean;
+  /**
+   * How many times its size in cells the card is laid out at, so its
+   * picture has real pixels when the wall is zoomed in (see pictureScale).
+   */
+  scale: number;
   /** The shaders of the card, compiled. One pass each, in order. */
   programs: WebGLProgram[];
   shaderCode: string;
@@ -173,6 +178,29 @@ export class Wall {
 
   // ---- data ----
 
+  /**
+   * The resolution step for the cards' pictures: 1, 2 or 3, whichever is
+   * the smallest not below the zoom. A picture taken at this step has a
+   * real pixel for each on screen when the wall is zoomed in. It changes
+   * only when the zoom crosses a step, so the cards are not laid out
+   * again on every frame of a zoom.
+   */
+  private pictureScale(): number {
+    const z = this.cam.zoom;
+    if (z > 2) return 3;
+    if (z > 1) return 2;
+    return 1;
+  }
+
+  /** Whether the zoom crossed a resolution step since the cards were laid out. */
+  private scaleChanged(): boolean {
+    const scale = this.pictureScale();
+    for (const e of this.elements.values()) {
+      if (e.scale !== scale) return true;
+    }
+    return false;
+  }
+
   private rebuildIndex(): void {
     const cards =
       this.spaces.current === 'private' ? this.privateCards : publicLayout();
@@ -198,16 +226,16 @@ export class Wall {
         // Chrome draws only children of the canvas that carry this.
         el.setAttribute('drawable', '');
         el.className = className;
-        el.innerHTML = markup;
+        el.innerHTML = `<div class="card__inner">${markup}</div>`;
         this.canvas.append(el);
         entry = {
           el, markup, className, x: 0, y: 0, w: 0, h: 0, drawn: false,
-          stale: true, programs: [], shaderCode: '', placed: false, placedAt: '',
+          stale: true, scale: 1, programs: [], shaderCode: '', placed: false, placedAt: '',
         };
         this.elements.set(card.id, entry);
       }
       if (entry.markup !== markup) {
-        entry.el.innerHTML = markup;
+        entry.el.innerHTML = `<div class="card__inner">${markup}</div>`;
         entry.markup = markup;
         entry.stale = true;
       }
@@ -218,13 +246,19 @@ export class Wall {
       }
       entry.x = card.cx * CELL_W;
       entry.y = card.cy * CELL_H;
+      // The card is a box `scale` times its size in cells, and what is
+      // inside it is zoomed to match, so a zoomed-in card is sharp
+      // (see pictureScale). It is drawn back down to the cell size.
+      const scale = this.pictureScale();
       const w = card.wCells * CELL_W;
       const h = card.hCells * CELL_H;
-      if (entry.w !== w || entry.h !== h) {
-        entry.el.style.width = `${w}px`;
-        entry.el.style.height = `${h}px`;
-        entry.w = w;
-        entry.h = h;
+      if (entry.w !== w || entry.h !== h || entry.scale !== scale) {
+        entry.el.style.width = `${w * scale}px`;
+        entry.el.style.height = `${h * scale}px`;
+        entry.el.style.setProperty('--scale', String(scale));
+        entry.w = w * scale;
+        entry.h = h * scale;
+        entry.scale = scale;
         entry.stale = true;
       }
       const code = card.shaders ?? '';
@@ -945,6 +979,7 @@ export class Wall {
     }
 
     this.updateHudLive();
+    if (this.scaleChanged()) this.rebuildIndex();
     // A shader that animates needs a new frame all the time.
     if (this.wallProgram || this.anyCardShader()) this.dirty = true;
     if (this.dirty) {
@@ -1026,14 +1061,14 @@ export class Wall {
       const p = cam.worldToScreen(c.x, c.y);
       cards.push({
         tex: c.tex, texW: Math.ceil(c.w), texH: Math.ceil(c.h),
-        x: p.x, y: p.y, w: c.w * cam.zoom, h: c.h * cam.zoom,
+        x: p.x, y: p.y, w: (c.w / c.scale) * cam.zoom, h: (c.h / c.scale) * cam.zoom,
         programs: c.programs,
       });
       // Tell the browser where the card is drawn, so clicks on it reach it.
-      const at = `${p.x},${p.y},${cam.zoom}`;
+      const at = `${p.x},${p.y},${cam.zoom},${c.scale}`;
       if (c.placedAt !== at) {
         this.canvas.updateElementGeometry(c.el, {
-          canvasTransform: new DOMMatrix().translate(p.x, p.y).scale(cam.zoom),
+          canvasTransform: new DOMMatrix().translate(p.x, p.y).scale(cam.zoom / c.scale),
         });
         c.placedAt = at;
         c.placed = true;
@@ -1183,8 +1218,8 @@ export class Wall {
       const c = this.elements.get(b.id);
       if (!c) continue;
       const p = cam.worldToScreen(c.x, c.y);
-      const sw = c.w * cam.zoom;
-      const sh = c.h * cam.zoom;
+      const sw = (c.w / c.scale) * cam.zoom;
+      const sh = (c.h / c.scale) * cam.zoom;
       const onScreen =
         sw >= 1 && sh >= 1 &&
         p.x + sw >= 0 && p.y + sh >= 0 && p.x <= cam.vw && p.y <= cam.vh;

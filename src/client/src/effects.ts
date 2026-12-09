@@ -144,4 +144,14 @@ export class EffectManager {
     entry.el?.remove();
     this.entries.splice(i, 1);
   }
+
+  /**
+   * The three injections, from the console or a script. Dev builds only
+   * expose the wall through window.__todaywall.
+   *
+   *   w.setShaderEffect('mine', 'vec4 effect(vec2 uv, vec4 color, float time) { vec4 c = pick(uv); c.rgb *= 0.5; return c; }')
+   *   w.setCanvasEffect('ring', 'over', (ctx, f) => { ctx.strokeStyle = '#58a6ff'; ctx.strokeRect(4, 4, f.vw - 8, f.vh - 8); })
+   *   w.setHtmlEffect('tag', Object.assign(document.createElement('div'), { textContent: 'hello' }))
+   *   w.removeEffect('mine')
+   */
 }

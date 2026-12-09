@@ -210,15 +210,24 @@ export function splitShaders(code: string): string[] {
 }
 
 /**
- * Whether a shader's source anywhere reads `time`. A shader that does not
- * cannot change after its first frame, so the wall stops redrawing while
- * only such shaders are on: the frame loop sleeps until something else
- * changes. The test is over the text, before compiling, so a shader that
- * names `time` only in a comment is treated as still.
+ * Whether a shader's source anywhere *uses* `time`. The `time` in the
+ * function's own parameter list — `effect(vec2 uv, vec4 color, float
+ * time)` — names the parameter without using it, and every shader the
+ * app walks users through carries it, so the signature is cut out
+ * before the test. Comments are cut out too: a shader that mentions
+ * time only in prose is still. What is left tested is the body, so a
+ * shader that reads time in any expression keeps the wall awake, and
+ * one that does not cannot change after its first frame and lets the
+ * frame loop sleep until something else changes.
  */
 export function shaderAnimates(code: string): boolean {
-  // "time" as a whole word, not "time" inside "runtime" or a name.
-  return /\btime\b/.test(code);
+  const body = code
+    // comments out: // line comments and /* */ blocks
+    .replace(/\/\/[^\n]*/g, ' ')
+    .replace(/\/\*[\s\S]*?\*\//g, ' ')
+    // the signature of the one function the user writes
+    .replace(/vec4\s+effect\s*\([^)]*\)/g, 'vec4 effect');
+  return /\btime\b/.test(body);
 }
 
 /**

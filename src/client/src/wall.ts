@@ -199,6 +199,12 @@ export class Wall {
       ctx.fillRect(0, 0, f.vw, f.vh);
     });
 
+    // The shader saved for the space the wall opens on is applied here;
+    // otherwise it would only be applied after the first switch. The
+    // box in the panel is filled in when the HUD is built.
+    const savedShader = loadWallShader(this.spaces.current);
+    this.setWallShader(savedShader, false);
+
     this.lastFrame = performance.now();
     this.loop = this.loop.bind(this);
     requestAnimationFrame(this.loop);

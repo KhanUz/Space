@@ -332,3 +332,19 @@ textarea {
   font-size: 13px;
   font-weight: 600;
 }
+
+/* ---- effect layer ---- */
+
+/* An html effect is placed over the canvas by the wall (wall.ts,
+   setHtmlEffect). The element keeps the styles its author gave it; the
+   layer only fixes where it sits and that it does not eat wall input
+   unless it asks for it. */
+.effect-html {
+  position: fixed;
+  left: 0;
+  top: 0;
+  z-index: 5;
+  /* Wall gestures stay one layer below; an effect that wants clicks
+     sets pointer-events itself. */
+  pointer-events: none;
+}

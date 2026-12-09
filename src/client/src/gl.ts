@@ -42,8 +42,8 @@ export interface Frame {
   overChanged: boolean;
   fade: number;
   cards: CardDraw[];
-  /** The shader of the wall, or null for none. */
-  wall: WebGLProgram | null;
+  /** The shaders of the wall, newest last, or none. */
+  wall: WebGLProgram[];
   /** Seconds, for shaders that animate. */
   time: number;
 }
@@ -155,7 +155,7 @@ export class WallGL {
     const vh = canvas.height;
 
     // Everything goes into a picture first when the wall has a shader.
-    const base: Target | null = frame.wall ? this.ensureScene(vw, vh) : null;
+    const base: Target | null = frame.wall.length > 0 ? this.ensureScene(vw, vh) : null;
     this.useTarget(base, vw, vh);
     gl.clearColor(0, 0, 0, 0);
     gl.clear(gl.COLOR_BUFFER_BIT);
@@ -189,12 +189,26 @@ export class WallGL {
 
     if (frame.overChanged) this.putPicture(this.over, frame.over, vw, vh);
     this.pass(this.plain, this.over.tex, vw, vh, 0, null, frame, frame.fade, 1);
-    if (frame.wall && base) {
+    if (frame.wall.length > 0 && base) {
       this.useTarget(null, vw, vh);
       gl.clearColor(0, 0, 0, 0);
       gl.clear(gl.COLOR_BUFFER_BIT);
-      this.pass(frame.wall, base.tex, vw, vh, 1, null, frame);
+      for (const program of frame.wall) {
+        this.pass(program, base.tex, vw, vh, 1, null, frame);
+        // The next shader reads what this one wrote, so the finished
+        // picture is copied back into the scene picture first.
+        if (program !== frame.wall[frame.wall.length - 1]) {
+          this.copyInto(base, vw, vh);
+        }
+      }
     }
+  }
+
+  /** Copy what the screen pass just drew back into a picture, for the next pass. */
+  private copyInto(target: Target, w: number, h: number): void {
+    const { gl } = this;
+    gl.bindTexture(gl.TEXTURE_2D, target.tex);
+    gl.copyTexSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 0, 0, w, h);
   }
 
   // ---- helpers ----

@@ -13,6 +13,7 @@ import {
 import { cardClassName, cardMarkup } from './templates';
 import { sanitizeHtml } from './sanitize';
 import { WallGL, type CardDraw } from './gl';
+import { EffectManager, type EffectFrame } from './effects';
 import {
   CARD_SHADER_EXAMPLE, WALL_SHADER_EXAMPLE, SHADER_PRESETS, splitShaders, compileEffect,
   loadWallShader, saveWallShader, shaderAnimates,
@@ -89,6 +90,8 @@ export class Wall {
   private octx: CanvasRenderingContext2D;
   private over: HTMLCanvasElement;
   private gl: WallGL;
+  /** Custom effects: canvas draws, shaders over the wall, html overlays. */
+  private effects = new EffectManager();
   private cam: Camera;
   private spaces: Spaces;
   private stage: HTMLElement;
@@ -97,8 +100,10 @@ export class Wall {
   private blocks: Block[] = [];
   /** One HTML element per card of the active wall. */
   private elements = new Map<string, CardElement>();
-  /** The shader of the wall shown, compiled, and the text it came from. */
-  private wallProgram: WebGLProgram | null = null;
+  /** The shaders of the wall shown, compiled, newest last. */
+  private wallPrograms: WebGLProgram[] = [];
+  private wallShaderCode: string | null = null;
+  private wallAnimates = false;
   private privateCards: LayoutCard[];
   private hover: string | null = null;
   private dragging: { id: string; offCx: number; offCy: number } | null = null;
@@ -345,18 +350,22 @@ export class Wall {
    * and the wall keeps the shader it had.
    */
   private setWallShader(code: string | null, save: boolean): { error?: string } {
-    let program: WebGLProgram | null = null;
+    const programs: WebGLProgram[] = [];
     if (code !== null) {
-      const parts = splitShaders(code);
-      if (parts.length > 0) {
-        const result = compileEffect(this.gl.gl, parts[parts.length - 1]);
-        if ('error' in result) return { error: result.error };
-        program = result.program;
+      for (const part of splitShaders(code)) {
+        const result = compileEffect(this.gl.gl, part);
+        if ('error' in result) {
+          for (const p of programs) this.gl.releaseProgram(p);
+          return { error: result.error };
+        }
+        programs.push(result.program);
       }
     }
-    this.wallProgram = program;
-    this.wallAnimates = program !== null && shaderAnimates(code ?? '');
-    if (save) saveWallShader(this.spaces.current, program ? code : null);
+    for (const p of this.wallPrograms) this.gl.releaseProgram(p);
+    this.wallPrograms = programs;
+    this.wallShaderCode = programs.length > 0 ? code : null;
+    this.wallAnimates = shaderAnimates(code ?? '');
+    if (save) saveWallShader(this.spaces.current, this.wallShaderCode);
     this.markDirty();
     return {};
   }
@@ -991,10 +1000,15 @@ export class Wall {
       this.lastScale = this.pictureScale();
       this.rebuildIndex();
     }
-    // A shader that reads `time` needs a new frame all the time; one
-    // that does not is still after its first frame, so the wall sleeps
-    // until something else changes.
-    if (this.wallAnimates || this.anyCardAnimates()) this.dirty = true;
+    // A shader that reads `time`, or an effect that asks for a frame,
+    // needs a new frame all the time; anything still sleeps until
+    // something changes.
+    if (
+      this.wallAnimates ||
+      this.anyCardAnimates() ||
+      this.effects.animates ||
+      this.canvasEffectsAnimates
+    ) this.dirty = true;
     if (this.dirty) {
       this.dirty = false;
       // The frame itself is drawn when the browser paints (canvas.onpaint),
@@ -1002,6 +1016,56 @@ export class Wall {
       this.canvas.requestPaint();
     }
     requestAnimationFrame(this.loop);
+  }
+
+  // ---- effects: the public injection surface ----
+
+  /**
+   * Draw over (or under) the wall with a 2D context each frame the
+   * picture is rebuilt. The callback receives the context, the viewport
+   * and the camera, so world coordinates are one `worldToScreen` away.
+   * Set `animate` for effects that move on their own (clocks, particles);
+   * a still effect is drawn only when the wall's picture changes.
+   */
+  setCanvasEffect(
+    id: string, layer: 'under' | 'over',
+    draw: (ctx: CanvasRenderingContext2D, frame: EffectFrame) => void,
+    animate = false,
+  ): void {
+    this.effects.set({ kind: 'canvas', id, layer, draw, animate }, this.stage);
+    this.markDirty();
+  }
+
+  /**
+   * Run a GLSL fragment over the finished wall, after the space's own
+   * shader when it has one. Same shape users write in the effects
+   * panel: `vec4 effect(vec2 uv, vec4 color, float time)`, `pick(uv)`
+   * reads any point. Several shaders in a row are separated by '---'.
+   */
+  setShaderEffect(id: string, code: string): void {
+    this.effects.set({ kind: 'shader', id, code }, this.stage);
+    this.markDirty();
+  }
+
+  /**
+   * Put an HTML element over the wall, in front of everything the canvas
+   * draws. The element joins the effect layer and can be styled freely;
+   * it is shown until removeEffect takes it down.
+   */
+  setHtmlEffect(id: string, el: HTMLElement): void {
+    this.effects.set({ kind: 'html', id, el }, this.stage);
+    this.markDirty();
+  }
+
+  /** Take an effect off the wall. Nothing happens when it is not there. */
+  removeEffect(id: string): void {
+    this.effects.remove(id);
+    this.markDirty();
+  }
+
+  /** List the ids of the effects now on the wall. */
+  effectIds(): string[] {
+    return this.effects.all.map((e) => e.id);
   }
 
   /**
@@ -1017,9 +1081,6 @@ export class Wall {
 
   /** The resolution step the cards were last laid out at. */
   private lastScale = 0;
-
-  /** Whether the wall's shader reads `time`. */
-  private wallAnimates = false;
 
   /** The clock cards show the time; it changes once a minute. */
   private clockMinute = -1;
@@ -1058,16 +1119,22 @@ export class Wall {
     this.tickClock();
     const layersChanged = this.layersDirty;
     this.layersDirty = false;
+    const fx = this.effectFrame();
     if (layersChanged) {
-
       ctx.clearRect(0, 0, under.width, under.height);
       this.drawTint();
+      for (const e of this.effects.ofKind('canvas')) {
+        if (e.layer === 'under') e.draw(ctx, fx);
+      }
       this.drawGrid();
       this.drawSelection();
 
       octx.clearRect(0, 0, over.width, over.height);
       this.drawSelection(true);
       this.drawSwitchRing();
+      for (const e of this.effects.ofKind('canvas')) {
+        if (e.layer === 'over') e.draw(octx, fx);
+      }
     }
 
     // A card the browser has not painted yet has no picture, and is
@@ -1104,9 +1171,56 @@ export class Wall {
     this.gl.render({
       under, over, underChanged: layersChanged, overChanged: layersChanged,
       fade: this.fade, cards,
-      wall: this.wallProgram,
-      time: (performance.now() - this.started) / 1000,
+      // The effects' shaders run after the space's own wall shader.
+      wall: [
+        ...this.wallPrograms,
+        ...this.effects.ofKind('shader').map((e) => this.effectProgram(e)),
+      ],
+      time: fx.time,
     });
+  }
+
+  /** The state a canvas or shader effect draws with. */
+  private effectFrame(): EffectFrame {
+    const { cam } = this;
+    return {
+      vw: cam.vw,
+      vh: cam.vh,
+      cam: { x: cam.x, y: cam.y, zoom: cam.zoom },
+      time: (performance.now() - this.started) / 1000,
+    };
+  }
+
+  /** Programs of the canvas effects that ask for a frame every rAF. */
+  private get canvasEffectsAnimates(): boolean {
+    return this.effects.ofKind('canvas').some((e) => e.animate === true);
+  }
+
+  /** The compiled program of a shader effect, keyed by id and code, made once. */
+  private effectPrograms = new Map<string, WebGLProgram>();
+
+  private effectProgram(effect: { id: string; code: string }): WebGLProgram {
+    // The code is in the key, so a replaced effect compiles again and
+    // the old program is dropped instead of leaking.
+    const key = `${effect.id}:${effect.code}`;
+    let program = this.effectPrograms.get(key);
+    if (program) {
+      return program;
+    }
+    for (const [k, p] of this.effectPrograms) {
+      if (k.startsWith(`${effect.id}:`)) {
+        this.effectPrograms.delete(k);
+        this.gl.releaseProgram(p);
+      }
+    }
+    const parts = splitShaders(effect.code);
+    // The parts of an effect that holds several shaders are joined with
+    // the same separator the text boxes use.
+    const result = compileEffect(this.gl.gl, parts.length > 0 ? parts.join('\n---\n') : effect.code);
+    if ('error' in result) throw new Error(`the effect does not compile: ${result.error}`);
+    program = result.program;
+    this.effectPrograms.set(key, program);
+    return program;
   }
 
   /** The public wall reads cool; the private wall reads warm. */

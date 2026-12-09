@@ -1,4 +1,5 @@
 import type { CardData } from './templates';
+import { SHADER_PRESETS } from './shaders';
 import { MAX_CARD_W, MAX_CARD_H } from '../../shared/coords';
 
 // Layouts for the two walls.
@@ -47,7 +48,10 @@ export const CARD_PALETTE: Array<{
   { kind: 'news', name: 'news', hint: 'a story with a source', data: { source: 'Bingyan', title: 'News', body: 'What happened' } },
   { kind: 'event', name: 'event', hint: 'a time and a place', data: { time: 'Fri 19:00', title: 'Event', place: 'Main hall' } },
   { kind: 'comment', name: 'comment', hint: 'expires on its own', data: { author: 'you', expires: 'expires in 2h', body: 'Say something' } },
-  { kind: 'widget', name: 'widget', hint: 'a number or a list', data: { title: 'Widget', value: '0', lines: 'one\ntwo' } },
+  { kind: 'widget', name: 'number', hint: 'a big value and a list', data: { title: 'Widget', value: '0', lines: 'one\ntwo' } },
+  { kind: 'widget', name: 'countdown', hint: 'days left until a date', data: { look: 'countdown', title: 'Countdown', value: '0', total: '30' } },
+  { kind: 'widget', name: 'progress', hint: 'a bar per goal', data: { look: 'progress', title: 'Goals', lines: 'problems: 12/20\nchapters: 3/8' } },
+  { kind: 'widget', name: 'clock', hint: 'the time and the date', data: { look: 'clock' } },
   { kind: 'photo', name: 'photo', hint: 'a picture and a caption', data: { theme: 'night', caption: 'A photo' } },
 ];
 
@@ -101,26 +105,45 @@ export function publicLayout(): LayoutCard[] {
 const PRIV_KEY = 'todaywall.layout.private';
 
 export function defaultPrivateLayout(): LayoutCard[] {
+  // A block of four cells by three, placed left of the origin so it sits
+  // clear of the panel on the right of the window.
   return [
     {
-      id: 'p-weather', kind: 'widget', label: 'weather', cx: -1, cy: -1, wCells: 1, hCells: 1,
+      id: 'p-weather', kind: 'widget', label: 'weather', cx: -3, cy: -1, wCells: 1, hCells: 1,
       data: { theme: 'sunny', title: 'Weather', value: '22°', lines: 'Clear\nWind 2 m/s' },
+      shaders: SHADER_PRESETS.find((p) => p.name === 'wave')?.code,
     },
     {
-      id: 'p-note', kind: 'note', label: 'note', cx: 0, cy: -1, wCells: 2, hCells: 1,
+      id: 'p-note', kind: 'note', label: 'note', cx: -2, cy: -1, wCells: 2, hCells: 1,
       data: { title: 'Today', body: 'Ship the demo\nCall home' },
     },
     {
-      id: 'p-todo', kind: 'widget', label: 'todo', cx: -1, cy: 0, wCells: 1, hCells: 2,
+      id: 'p-todo', kind: 'widget', label: 'todo', cx: -3, cy: 0, wCells: 1, hCells: 2,
       data: { title: 'Todo', lines: 'Wire HTML cards\nRecord a demo video\nSleep' },
     },
     {
-      id: 'p-mark', kind: 'widget', label: 'marks', cx: 0, cy: 0, wCells: 1, hCells: 1,
-      data: { title: 'Marks', value: '3', lines: 'campus news\nweather\ntodo' },
+      id: 'p-clock', kind: 'widget', label: 'clock', cx: -2, cy: 0, wCells: 1, hCells: 1,
+      data: { look: 'clock' },
     },
     {
-      id: 'p-photo', kind: 'photo', label: 'photo', cx: 1, cy: 0, wCells: 1, hCells: 1,
+      id: 'p-class', kind: 'widget', label: 'next class', cx: -1, cy: 0, wCells: 1, hCells: 1,
+      data: {
+        look: 'classes', title: 'Next class', now: '14:00',
+        lines: '10:00|Linear algebra|B204\n14:00|Databases|A118\n16:00|Studio|C301',
+      },
+    },
+    {
+      id: 'p-count', kind: 'widget', label: 'countdown', cx: -2, cy: 1, wCells: 1, hCells: 1,
+      data: { look: 'countdown', title: 'Exams', value: '12', total: '30' },
+    },
+    {
+      id: 'p-progress', kind: 'widget', label: 'goals', cx: -1, cy: 1, wCells: 1, hCells: 1,
+      data: { look: 'progress', title: 'Goals', lines: 'problems: 12/20\nchapters: 3/8' },
+    },
+    {
+      id: 'p-photo', kind: 'photo', label: 'photo', cx: 0, cy: 0, wCells: 1, hCells: 2,
       data: { theme: 'night', caption: "Last week's sunset" },
+      shaders: SHADER_PRESETS.find((p) => p.name === 'snow')?.code,
     },
   ];
 }

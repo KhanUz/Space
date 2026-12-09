@@ -14,7 +14,7 @@ import { cardClassName, cardMarkup } from './templates';
 import { sanitizeHtml } from './sanitize';
 import { WallGL, type CardDraw } from './gl';
 import {
-  CARD_SHADER_EXAMPLE, WALL_SHADER_EXAMPLE, splitShaders, compileEffect,
+  CARD_SHADER_EXAMPLE, WALL_SHADER_EXAMPLE, SHADER_PRESETS, splitShaders, compileEffect,
   loadWallShader, saveWallShader,
 } from './shaders';
 
@@ -112,6 +112,19 @@ export class Wall {
   /** The status pill's idle timer. */
   private idleTimer: number | undefined;
   private dirty = true;
+  /**
+   * Whether the 2D layers under and over the cards changed since the
+   * last frame. Setting the wall dirty for any reason but a shader's
+   * animation marks them changed, so a frame that only advances a
+   * shader does not upload them again.
+   */
+  private layersDirty = true;
+
+  /** A frame is due, and the 2D layers may have changed. */
+  private markDirty(): void {
+    this.dirty = true;
+    this.layersDirty = true;
+  }
   private fade = 0;
   private lastFrame = 0;
   private lastProgress = 0;
@@ -134,7 +147,7 @@ export class Wall {
     // Input is taken on the stage, which contains the canvas and the card
     // layer, so cards behave the same on both paths.
     this.cam = new Camera(canvas, () => {
-      this.dirty = true;
+      this.markDirty();
     }, this.stage);
     this.spaces = new Spaces(this.cam, () => this.onSpaceChange());
     this.cam.onUserZoom = (dir) => this.spaces.userZoom(dir);
@@ -169,7 +182,7 @@ export class Wall {
     this.index = new SpatialIndex<Block>();
     for (const b of this.blocks) this.index.insert(b);
     this.syncCardElements();
-    this.dirty = true;
+    this.markDirty();
   }
 
   /** Keep one element per card, sized to the card and showing its current content. */
@@ -227,7 +240,7 @@ export class Wall {
       this.canvas.clearElementGeometry(entry.el);
       this.elements.delete(id);
     }
-    this.dirty = true;
+    this.markDirty();
   }
 
   /** Compile the shaders of a card. One that does not compile is left out and reported in the console. */
@@ -260,7 +273,7 @@ export class Wall {
         waiting = true; // no picture of the card yet
       }
     }
-    this.dirty = true;
+    this.markDirty();
     if (waiting) this.canvas.requestPaint();
   }
 
@@ -297,7 +310,7 @@ export class Wall {
     }
     this.wallProgram = program;
     if (save) saveWallShader(this.spaces.current, program ? code : null);
-    this.dirty = true;
+    this.markDirty();
     return {};
   }
 
@@ -313,7 +326,7 @@ export class Wall {
       this.canvas.height = Math.max(1, Math.round(rect.height));
       this.under.width = this.over.width = this.canvas.width;
       this.under.height = this.over.height = this.canvas.height;
-      this.dirty = true;
+      this.markDirty();
     };
     new ResizeObserver(fit).observe(this.canvas);
     fit();
@@ -409,7 +422,7 @@ export class Wall {
       this.dragging = null;
       this.cam.locked = false;
       stage.releasePointerCapture?.(e.pointerId);
-      this.dirty = true;
+      this.markDirty();
     };
     stage.addEventListener('pointerup', endDrag);
     stage.addEventListener('pointercancel', endDrag);
@@ -455,7 +468,7 @@ export class Wall {
     this.selection = rect;
     this.showReadout();
     this.updateHtmlBox();
-    this.dirty = true;
+    this.markDirty();
   }
 
   /** Switch between dragging and selecting in the private wall. A selection being drawn is dropped. */
@@ -476,7 +489,7 @@ export class Wall {
     this.elements.get(this.hover ?? '')?.el.classList.remove('is-hover');
     this.elements.get(id ?? '')?.el.classList.add('is-hover');
     this.hover = id;
-    this.dirty = true;
+    this.markDirty();
   }
 
   // ---- HUD ----
@@ -504,7 +517,7 @@ export class Wall {
 
     // One button of the palette of card kinds.
     const paletteButton = (p: (typeof CARD_PALETTE)[number]) =>
-      `<button type="button" class="hud-palette__item" data-kind="${p.kind}" title="${p.hint}">
+      `<button type="button" class="hud-palette__item" data-kind="${p.kind}" data-look="${p.data.look ?? ''}" data-name="${p.name}" title="${p.hint}">
          <span class="hud-palette__chip hud-palette__chip--${p.kind}"></span>${p.name}
        </button>`;
 
@@ -555,7 +568,7 @@ export class Wall {
       <textarea id="hud-card-shader" rows="7" spellcheck="false" placeholder="${shaderPlaceholder(CARD_SHADER_EXAMPLE)}"
         style="${box}"></textarea>
       <div style="display:flex;gap:6px;margin-top:6px">
-        <button id="hud-card-example" type="button" class="hud-mini" title="Fill the box with the example">example</button>
+        <select id="hud-card-presets" class="hud-presets" title="Shaders that come with the app"></select>
         <button id="hud-card-put" class="hud-primary" style="flex:1">apply to the card at the selection</button>
       </div>
       <div id="hud-card-note" class="hud-note"></div>
@@ -564,7 +577,7 @@ export class Wall {
       <textarea id="hud-wall-shader" rows="7" spellcheck="false" placeholder="${shaderPlaceholder(WALL_SHADER_EXAMPLE)}"
         style="${box}"></textarea>
       <div style="display:flex;gap:6px;margin-top:6px">
-        <button id="hud-wall-example" type="button" class="hud-mini" title="Fill the box with the example">example</button>
+        <select id="hud-wall-presets" class="hud-presets" title="Shaders that come with the app"></select>
         <button id="hud-wall-put" class="hud-primary" style="flex:1">apply to this wall</button>
         <button id="hud-wall-clear">remove</button>
       </div>
@@ -630,19 +643,13 @@ export class Wall {
     // The palette: one click adds a card of that kind at the selection.
     for (const button of wrap.querySelectorAll<HTMLButtonElement>('.hud-palette__item')) {
       button.addEventListener('click', () => {
-        this.addCardOfKind(button.dataset.kind as LayoutCard['kind']);
+        this.addCardOfKind(
+          button.dataset.kind as LayoutCard['kind'],
+          button.dataset.name ?? '',
+        );
       });
     }
 
-    // Fill a shader box with its example.
-    $('hud-card-example').addEventListener('click', () => {
-      this.cardShaderInput.value = CARD_SHADER_EXAMPLE;
-      this.cardShaderInput.focus();
-    });
-    $('hud-wall-example').addEventListener('click', () => {
-      this.wallShaderInput.value = WALL_SHADER_EXAMPLE;
-      this.wallShaderInput.focus();
-    });
 
     this.htmlInput = $('hud-html') as HTMLTextAreaElement;
     this.putButton = $('hud-put') as HTMLButtonElement;
@@ -670,6 +677,28 @@ export class Wall {
     this.cardShaderButton = $('hud-card-put') as HTMLButtonElement;
     this.cardShaderButton.addEventListener('click', () => this.putCardShader());
     this.wallShaderInput = $('hud-wall-shader') as HTMLTextAreaElement;
+
+    // A menu of the shaders that come with the app fills the box next to
+    // it. Each menu lists the presets of its kind first; any fits either box.
+    for (const [id, input, where] of [
+      ['hud-card-presets', this.cardShaderInput, 'card'],
+      ['hud-wall-presets', this.wallShaderInput, 'wall'],
+    ] as const) {
+      const pick = $(id) as HTMLSelectElement;
+      const own = SHADER_PRESETS.map((p, i) => ({ p, i })).filter(({ p }) => p.where === where);
+      const other = SHADER_PRESETS.map((p, i) => ({ p, i })).filter(({ p }) => p.where !== where);
+      pick.innerHTML = '<option value="">presets…</option>' +
+        own.map(({ p, i }) => `<option value="${i}">${p.name}</option>`).join('') +
+        (other.length ? `<option disabled>${where === 'card' ? 'for the wall' : 'for a card'}</option>` : '') +
+        other.map(({ p, i }) => `<option value="${i}">${p.name}</option>`).join('');
+      pick.addEventListener('change', () => {
+        const preset = SHADER_PRESETS[Number(pick.value)];
+        if (!preset) return;
+        input.value = preset.code;
+        input.focus();
+        pick.value = '';
+      });
+    }
     const wallNote = $('hud-wall-note');
     const applyWall = (code: string | null) => {
       const result = this.setWallShader(code, true);
@@ -770,9 +799,12 @@ export class Wall {
    * cell right of the origin when nothing is selected), on the private
    * wall only.
    */
-  private addCardOfKind(kind: LayoutCard['kind']): void {
+  private addCardOfKind(kind: LayoutCard['kind'], name = ''): void {
     if (this.spaces.current !== 'private') return;
-    const preset = CARD_PALETTE.find((p) => p.kind === kind)!;
+    // Several palette entries can share a kind (the widgets), so the
+    // entry is found by its name too.
+    const preset = CARD_PALETTE.find((p) => p.kind === kind && (name === '' || p.name === name))
+      ?? CARD_PALETTE.find((p) => p.kind === kind)!;
     const taken = (x: number, y: number) =>
       this.privateCards.some(
         (c) => x >= c.cx && x < c.cx + c.wCells && y >= c.cy && y < c.cy + c.hCells,
@@ -900,18 +932,16 @@ export class Wall {
     this.spaces.tick();
     if (this.spaces.progress !== this.lastProgress) {
       this.lastProgress = this.spaces.progress;
-      this.dirty = true; // also clears the ring when a switch is cancelled
+      this.markDirty(); // also clears the ring when a switch is cancelled
     }
     if (this.fade > 0) {
       this.fade = Math.max(0, this.fade - dt / FADE_MS);
-      this.dirty = true;
+      this.markDirty();
     }
 
     this.updateHudLive();
     // A shader that animates needs a new frame all the time.
-    if (this.wallProgram || [...this.elements.values()].some((e) => e.drawn && e.programs.length > 0)) {
-      this.dirty = true;
-    }
+    if (this.wallProgram || this.anyCardShader()) this.dirty = true;
     if (this.dirty) {
       this.dirty = false;
       this.markDrawnCards();
@@ -921,21 +951,66 @@ export class Wall {
     requestAnimationFrame(this.loop);
   }
 
+  /**
+   * Whether a card on screen has a shader. Kept as a number so the loop
+   * does not walk every card each frame to find out.
+   */
+  private shadedCount = 0;
+
+  private anyCardShader(): boolean {
+    return this.shadedCount > 0;
+  }
+
+  /** Count the cards on screen that have a shader; called when that can change. */
+  private countShaded(): void {
+    this.shadedCount = 0;
+    for (const e of this.elements.values()) {
+      if (e.drawn && e.programs.length > 0) this.shadedCount++;
+    }
+  }
+
+  /** The clock cards show the time; it changes once a minute. */
+  private clockMinute = -1;
+
+  private tickClock(): void {
+    const minute = Math.floor(Date.now() / 60000);
+    if (minute === this.clockMinute) return;
+    this.clockMinute = minute;
+    const now = new Date();
+    const pad = (n: number) => String(n).padStart(2, '0');
+    const time = `${pad(now.getHours())}:${pad(now.getMinutes())}`;
+    const date = now.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
+    for (const e of this.elements.values()) {
+      const t = e.el.querySelector('.card__clock-time');
+      if (!t) continue;
+      t.textContent = time;
+      e.el.querySelector('.card__clock-date')!.textContent = date;
+      e.stale = true;
+    }
+  }
+
   // ---- rendering ----
 
   /** Draw one frame: the pictures under and over the cards, the cards through their shaders, and the shader of the wall. */
   private render(): void {
     const { ctx, octx, cam, under, over } = this;
     this.markDrawnCards();
+    // After the cards are known, so a clock that just appeared is filled
+    // before its picture is taken.
+    this.tickClock();
+    const layersChanged = this.layersDirty;
+    this.layersDirty = false;
+    if (layersChanged) {
 
-    ctx.clearRect(0, 0, under.width, under.height);
-    this.drawTint();
-    this.drawGrid();
-    this.drawSelection();
+      ctx.clearRect(0, 0, under.width, under.height);
+      this.drawTint();
+      this.drawGrid();
+      this.drawSelection();
 
-    octx.clearRect(0, 0, over.width, over.height);
-    this.drawSelection(true);
-    this.drawSwitchRing();
+      octx.clearRect(0, 0, over.width, over.height);
+      this.drawSelection(true);
+      this.drawSwitchRing();
+    }
 
     // A card the browser has not painted yet has no picture, and is
     // left out until the next paint.
@@ -969,7 +1044,8 @@ export class Wall {
     }
 
     this.gl.render({
-      under, over, fade: this.fade, cards,
+      under, over, underChanged: layersChanged, overChanged: layersChanged,
+      fade: this.fade, cards,
       wall: this.wallProgram,
       time: (performance.now() - this.started) / 1000,
     });
@@ -1123,9 +1199,11 @@ export class Wall {
     for (const entry of this.elements.values()) {
       const drawn = visible.has(entry);
       if (drawn === entry.drawn) continue;
+      if (drawn !== entry.drawn) this.clockMinute = -1; // new cards: fill their clocks
       entry.el.classList.toggle('is-drawn', drawn);
       entry.drawn = drawn;
     }
+    this.countShaded();
   }
 
   /** Ring that fills while the user keeps zooming towards a switch. */

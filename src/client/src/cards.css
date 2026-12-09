@@ -112,6 +112,141 @@
   color: var(--text-dim);
 }
 
+/* ---- widget looks (data.look) ---- */
+
+/* countdown: a ring that empties as the date comes closer */
+.card--countdown {
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+}
+
+.card__ring {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 62px;
+  height: 62px;
+  flex: none;
+  border-radius: 50%;
+  background:
+    radial-gradient(circle closest-side, var(--surface) 78%, transparent 79% 100%),
+    conic-gradient(var(--accent) calc(var(--share) * 360deg), var(--border-strong) 0);
+}
+
+.card__ring span {
+  font-size: 22px;
+  font-weight: 700;
+  color: var(--text);
+}
+
+/* progress: a bar per line */
+.card--progress {
+  justify-content: center;
+  gap: 5px;
+}
+
+.card__bar {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  gap: 2px 6px;
+  font-size: 10px;
+  color: var(--text-dim);
+}
+
+.card__bar b {
+  font-weight: 500;
+  color: var(--text-faint);
+}
+
+.card__bar i {
+  grid-column: 1 / -1;
+  display: block;
+  height: 5px;
+  border-radius: 999px;
+  background: var(--border-strong);
+  overflow: hidden;
+}
+
+.card__bar i::before {
+  content: "";
+  display: block;
+  width: calc(var(--share) * 100%);
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, var(--accent), #79c0ff);
+}
+
+/* clock: a digital clock, filled in by the wall every minute */
+.card--clock {
+  align-items: center;
+  justify-content: center;
+}
+
+.card__clock {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  line-height: 1.15;
+}
+
+.card__clock-time {
+  font-size: 30px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+.card__clock-date {
+  font-size: 10px;
+  color: var(--text-faint);
+}
+
+/* classes: one row per class, the current one lit */
+.card--classes {
+  padding: 8px 10px;
+}
+
+.card__classes {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  overflow: hidden;
+  min-height: 0;
+}
+
+.card__class {
+  display: grid;
+  grid-template-columns: 40px 1fr auto;
+  align-items: baseline;
+  gap: 6px;
+  padding: 2px 6px;
+  border-radius: var(--radius-sm);
+  font-size: 11px;
+  color: var(--text-dim);
+}
+
+.card__class time {
+  color: var(--text-faint);
+  font-variant-numeric: tabular-nums;
+}
+
+.card__class em {
+  font-style: normal;
+  color: var(--text-faint);
+}
+
+.card__class.is-live {
+  background: rgba(88, 166, 255, 0.14);
+  color: var(--text);
+}
+
+.card__class.is-live::before {
+  content: "";
+}
+
 .card__expires {
   padding: 0 6px;
   border-radius: 999px;

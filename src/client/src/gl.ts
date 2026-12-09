@@ -37,6 +37,9 @@ export interface CardDraw {
 export interface Frame {
   under: CanvasImageSource;
   over: CanvasImageSource;
+  /** Whether the under and over pictures changed since the last frame; a frame that only animates a shader skips their upload. */
+  underChanged: boolean;
+  overChanged: boolean;
   fade: number;
   cards: CardDraw[];
   /** The shader of the wall, or null for none. */
@@ -56,7 +59,6 @@ interface Target {
 export class WallGL {
   readonly gl: WebGL2RenderingContext;
   private plain: WebGLProgram;
-  private buffer: WebGLBuffer;
   /** The under and over pictures, as textures of the size of the canvas. */
   private under!: Target;
   private over!: Target;
@@ -66,13 +68,20 @@ export class WallGL {
   private scratch: Target[] = [];
   /** Size each texture was last given, so a texture is not given storage again at every upload. */
   private texSize = new WeakMap<WebGLTexture, string>();
+  /** Where the uniforms of a program are, found once per program. */
+  private uniforms = new WeakMap<WebGLProgram, Record<string, WebGLUniformLocation | null>>();
+  /** One quad for every pass; uRect places it (see pass). */
+  private quad: WebGLBuffer;
 
   constructor(private canvas: HTMLCanvasElement) {
     const gl = canvas.getContext('webgl2', { alpha: true, premultipliedAlpha: true });
     if (!gl) throw new Error('WebGL 2 is unavailable, so the wall cannot be drawn');
     this.gl = gl;
     this.plain = compilePlain(gl);
-    this.buffer = gl.createBuffer() as WebGLBuffer;
+    // The quad covers the whole target; pass() moves it with uRect.
+    this.quad = gl.createBuffer() as WebGLBuffer;
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.quad);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 0, 1, 1, -1, 1, 1, -1, 1, 0, 0, 1, 1, 1, 0]), gl.STATIC_DRAW);
     this.under = this.makeTarget(1, 1);
     this.over = this.makeTarget(1, 1);
     gl.enable(gl.BLEND);
@@ -127,7 +136,7 @@ export class WallGL {
     gl.clearColor(0, 0, 0, 0);
     gl.clear(gl.COLOR_BUFFER_BIT);
 
-    this.putPicture(this.under, frame.under, vw, vh);
+    if (frame.underChanged) this.putPicture(this.under, frame.under, vw, vh);
     this.pass(this.plain, this.under.tex, vw, vh, 0, null, frame);
 
     // Cards, each through its shaders.
@@ -154,7 +163,7 @@ export class WallGL {
       );
     }
 
-    this.putPicture(this.over, frame.over, vw, vh);
+    if (frame.overChanged) this.putPicture(this.over, frame.over, vw, vh);
     this.pass(this.plain, this.over.tex, vw, vh, 0, null, frame, frame.fade);
     if (frame.wall && base) {
       this.useTarget(null, vw, vh);
@@ -247,23 +256,28 @@ export class WallGL {
     fade = 0,
   ): void {
     const { gl, canvas } = this;
-    let quad: Float32Array;
-    if (rect) {
-      const [x, y, w, h] = rect;
-      const l = (x / canvas.width) * 2 - 1;
-      const r = ((x + w) / canvas.width) * 2 - 1;
-      const t = 1 - (y / canvas.height) * 2;
-      const b = 1 - ((y + h) / canvas.height) * 2;
-      quad = new Float32Array([l, b, 0, 1, r, b, 1, 1, l, t, 0, 0, r, t, 1, 0]);
-    } else {
-      quad = new Float32Array([-1, -1, 0, 1, 1, -1, 1, 1, -1, 1, 0, 0, 1, 1, 1, 0]);
+    // The quad is in clip space (-1..1). uRect says which part of the
+    // target it covers: left, top, right, bottom, with y downwards.
+    const r = rect ?? [0, 0, canvas.width, canvas.height];
+    const clip = [
+      (r[0] / canvas.width) * 2 - 1,
+      1 - (r[1] / canvas.height) * 2,
+      ((r[0] + r[2]) / canvas.width) * 2 - 1,
+      1 - ((r[1] + r[3]) / canvas.height) * 2,
+    ];
+
+    let u = this.uniforms.get(program);
+    if (!u) {
+      const at = (name: string) => gl.getUniformLocation(program, name);
+      u = { source: at('source'), time: at('time'), size: at('size'), uFade: at('uFade'), uFlip: at('uFlip'), uRect: at('uRect') };
+      this.uniforms.set(program, u);
     }
-    gl.bindBuffer(gl.ARRAY_BUFFER, this.buffer);
-    gl.bufferData(gl.ARRAY_BUFFER, quad, gl.DYNAMIC_DRAW);
+
     gl.useProgram(program);
     const stride = 16;
     const aPos = gl.getAttribLocation(program, 'aPos');
     const aCorner = gl.getAttribLocation(program, 'aCorner');
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.quad);
     gl.enableVertexAttribArray(aPos);
     gl.vertexAttribPointer(aPos, 2, gl.FLOAT, false, stride, 0);
     gl.enableVertexAttribArray(aCorner);
@@ -271,11 +285,13 @@ export class WallGL {
 
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, tex);
-    gl.uniform1i(gl.getUniformLocation(program, 'source'), 0);
-    gl.uniform1f(gl.getUniformLocation(program, 'time'), frame.time);
-    gl.uniform2f(gl.getUniformLocation(program, 'size'), texW, texH);
-    gl.uniform1f(gl.getUniformLocation(program, 'uFade'), fade);
-    gl.uniform1f(gl.getUniformLocation(program, 'uFlip'), flip);
+    gl.uniform1i(u.source, 0);
+    gl.uniform1f(u.time, frame.time);
+    gl.uniform2f(u.size, texW, texH);
+    gl.uniform1f(u.uFade, fade);
+    gl.uniform1f(u.uFlip, flip);
+    // Map the full quad onto the rectangle.
+    gl.uniform4f(u.uRect, clip[0], clip[1], clip[2], clip[3]);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
   }
 }

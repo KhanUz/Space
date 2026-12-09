@@ -90,6 +90,67 @@ function widgetFrame(d: CardData): CardTemplate {
     .filter(Boolean)
     .map((line) => `<li>${esc(line)}</li>`)
     .join('');
+  // A widget asks for a look with data.look; anything else is the plain
+  // frame of a title, one value and a list.
+  const look = d.look ?? '';
+  if (look === 'countdown') {
+    // data.value is days left; the ring fills as the date comes closer
+    // (data.total is the days there were at the start).
+    const left = Math.max(0, Number(d.value) || 0);
+    const total = Math.max(1, Number(d.total) || 30);
+    const share = Math.min(1, left / total);
+    return {
+      className: 'card--widget card--countdown',
+      html:
+        (d.title ? `<div class="card__meta">${esc(d.title)}</div>` : '') +
+        `<div class="card__ring" style="--share:${share.toFixed(3)}"><span>${left}</span></div>` +
+        `<div class="card__caption">${esc(d.unit ?? 'days left')}</div>`,
+    };
+  }
+  if (look === 'progress') {
+    // data.lines is one "label: done/of-total" a line.
+    const bars = (d.lines ?? '')
+      .split('\n')
+      .map((line) => {
+        const [label, rest] = line.split(':');
+        const [done, total] = (rest ?? '').split('/');
+        const a = Number(done) || 0;
+        const b = Math.max(1, Number(total) || 1);
+        return `<div class="card__bar"><span>${esc(label ?? '')}</span>` +
+          `<i style="--share:${Math.min(1, a / b).toFixed(3)}"></i><b>${a} of ${b}</b></div>`;
+      })
+      .join('');
+    return {
+      className: 'card--widget card--progress',
+      html: (d.title ? `<div class="card__meta">${esc(d.title)}</div>` : '') + bars,
+    };
+  }
+  if (look === 'clock') {
+    return {
+      className: 'card--widget card--clock',
+      html:
+        `<div class="card__clock"><span class="card__clock-time"></span>` +
+        `<span class="card__clock-date"></span></div>`,
+    };
+  }
+  if (look === 'classes') {
+    // data.lines is one "time|name|room" a line; data.now is the one in progress.
+    const rows = (d.lines ?? '')
+      .split('\n')
+      .map((line) => {
+        const [time, name, room] = line.split('|');
+        const live = time === d.now;
+        return `<div class="card__class${live ? ' is-live' : ''}"><time>${esc(time ?? '')}</time>` +
+          `<span>${esc(name ?? '')}</span><em>${esc(room ?? '')}</em></div>`;
+      })
+      .join('');
+    return {
+      className: 'card--widget card--classes',
+      html:
+        (d.title ? `<div class="card__meta">${esc(d.title)}</div>` : '') +
+        `<div class="card__classes">${rows}</div>`,
+    };
+  }
   return {
     className: 'card--widget',
     html:

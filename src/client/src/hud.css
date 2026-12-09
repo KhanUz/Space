@@ -220,6 +220,16 @@ textarea {
 .hud-palette__chip--widget { background: var(--ok); }
 .hud-palette__chip--photo { background: #79c0ff; }
 
+/* ---- shader presets ---- */
+
+.hud-presets {
+  padding: 3px 6px;
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  background: var(--surface-2);
+  color: var(--text);
+  font: 11px/1.4 var(--font-ui);
+}
 /* ---- toast ---- */
 
 #toast {

@@ -42,6 +42,165 @@ vec4 effect(vec2 uv, vec4 color, float time) {
   return c;
 }`;
 
+/**
+ * Shaders that come with the app, as starting points for the demo.
+ * `card` marks the ones meant for one card and `wall` the ones for the
+ * whole wall; both have the same shape, so either fits either box.
+ */
+export const SHADER_PRESETS: Array<{ name: string; where: 'card' | 'wall'; code: string }> = [
+  { name: 'wave', where: 'card', code: CARD_SHADER_EXAMPLE },
+  {
+    name: 'rain on glass',
+    where: 'card',
+    code: `// drops that slide down the card and bend what is under them
+float hash(vec2 p) {
+  return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
+}
+vec4 effect(vec2 uv, vec4 color, float time) {
+  vec2 grid = vec2(10.0, 16.0);
+  vec2 cell = floor(uv * grid);
+  float speed = 0.5 + hash(cell) * 0.8;
+  // Each cell has a drop that falls and starts over.
+  float y = fract(hash(cell + 3.0) + time * speed * 0.12);
+  float x = (cell.x + 0.5 + (hash(cell + 9.0) - 0.5) * 0.6) / grid.x;
+  vec2 gap = (uv - vec2(x, y)) * vec2(grid.x, grid.y);
+  float drop = 1.0 - smoothstep(0.0, 0.28, length(gap));
+  float has = step(0.6, hash(cell + 7.0));
+  // Under a drop the picture is magnified a little.
+  vec4 c = pick(uv - gap / vec2(grid.x, grid.y) * drop * has * 0.5);
+  c.rgb += drop * has * 0.12;
+  return c;
+}`,
+  },
+  {
+    name: 'snow',
+    where: 'card',
+    code: `// snowflakes drifting down, swaying as they fall
+float hash(vec2 p) {
+  return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
+}
+vec4 effect(vec2 uv, vec4 color, float time) {
+  vec4 c = pick(uv);
+  for (int i = 0; i < 3; i++) {
+    float layer = float(i);
+    vec2 g = vec2(8.0, 8.0) * (0.6 + layer * 0.5);
+    vec2 p = uv * g + vec2(sin(time * 0.4 + layer) * 0.3, time * (0.25 + layer * 0.2));
+    vec2 cell = floor(p);
+    vec2 centre = vec2(cell) + vec2(0.3 + hash(cell) * 0.4, 0.3 + hash(cell + 5.0) * 0.4);
+    float d = distance(p, centre);
+    float flake = (1.0 - smoothstep(0.0, 0.08 + layer * 0.03, d)) * step(0.4, hash(cell + 11.0));
+    c = mix(c, vec4(0.95, 0.97, 1.0, 1.0), flake * (0.8 - layer * 0.2));
+  }
+  return c;
+}`,
+  },
+  {
+    name: 'old paper',
+    where: 'card',
+    code: `// the card turns into yellowed paper: dark parts become ink
+float hash(vec2 p) {
+  return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
+}
+vec4 effect(vec2 uv, vec4 color, float time) {
+  vec4 c = pick(uv);
+  float grain = hash(floor(uv * vec2(160.0, 100.0))) * 0.06;
+  float stain = sin(uv.x * 9.0 + uv.y * 5.0) * sin(uv.y * 11.0 - uv.x * 3.0) * 0.5 + 0.5;
+  // Dark parts of the card become ink, the rest paper.
+  float ink = 1.0 - smoothstep(0.25, 0.6, c.r + c.g + c.b);
+  vec3 rgb = mix(vec3(0.93, 0.86, 0.70) * (0.92 + stain * 0.08), vec3(0.2, 0.14, 0.08), ink);
+  c.rgb = rgb + grain - 0.03;
+  float edge = min(min(uv.x, 1.0 - uv.x), min(uv.y, 1.0 - uv.y));
+  c.rgb *= 0.75 + 0.25 * smoothstep(0.0, 0.05, edge);
+  return c;
+}`,
+  },
+  {
+    name: 'night light',
+    where: 'card',
+    code: `// a soft lamp that follows a slow circle over the card
+vec4 effect(vec2 uv, vec4 color, float time) {
+  vec4 c = pick(uv);
+  vec2 lamp = vec2(0.5 + cos(time * 0.5) * 0.35, 0.5 + sin(time * 0.5) * 0.35);
+  vec2 stretch = vec2(1.618, 1.0);
+  float light = 1.0 - smoothstep(0.0, 0.7, distance(uv * stretch, lamp * stretch));
+  c.rgb *= 0.35 + light * 0.9;
+  c.rgb += vec3(0.9, 0.75, 0.5) * light * 0.10;
+  return c;
+}`,
+  },
+  {
+    name: 'chromatic echo',
+    where: 'card',
+    code: `// red and blue ghost copies of the card, left and right
+vec4 effect(vec2 uv, vec4 color, float time) {
+  vec4 c = color;
+  vec4 a = pick(uv + vec2(0.06, 0.0));
+  vec4 b = pick(uv - vec2(0.06, 0.0));
+  c.r += a.r * 0.35 * a.a;
+  c.b += b.b * 0.35 * b.a;
+  return c;
+}`,
+  },
+  { name: 'rain', where: 'wall', code: WALL_SHADER_EXAMPLE },
+  {
+    name: 'aurora',
+    where: 'wall',
+    code: `// slow bands of light drifting across the whole wall
+vec4 effect(vec2 uv, vec4 color, float time) {
+  vec4 c = pick(uv);
+  float x = uv.x * 3.0 + sin(uv.y * 4.0 + time * 0.3) * 0.6 + time * 0.05;
+  float band = sin(x * 3.0) * 0.5 + 0.5;
+  float band2 = sin(x * 5.0 + 1.7) * 0.5 + 0.5;
+  vec3 glow = mix(vec3(0.1, 0.6, 0.5), vec3(0.4, 0.2, 0.8), band2);
+  float veil = (0.35 + band * 0.65) * (0.25 + band2 * 0.4);
+  c.rgb += glow * veil * 0.10;
+  return c;
+}`,
+  },
+  {
+    name: 'snowfall',
+    where: 'wall',
+    code: `// snow falling over the whole wall
+float hash(vec2 p) {
+  return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
+}
+vec4 effect(vec2 uv, vec4 color, float time) {
+  vec4 c = pick(uv);
+  vec2 grid = vec2(50.0, 30.0);
+  vec2 p = uv * grid + vec2(sin(time * 0.4 + uv.y * 5.0) * 0.4, time * 0.8);
+  vec2 cell = floor(p);
+  vec2 centre = vec2(cell) + vec2(0.25 + hash(cell) * 0.5, 0.25 + hash(cell + 5.0) * 0.5);
+  float flake = (1.0 - smoothstep(0.0, 0.16, distance(p, centre))) * step(0.3, hash(cell + 11.0));
+  c = mix(c, vec4(0.95, 0.97, 1.0, 1.0), flake * 0.9);
+  return c;
+}`,
+  },
+  {
+    name: 'vignette',
+    where: 'wall',
+    code: `// the edges of the wall darken, the middle stays clear
+vec4 effect(vec2 uv, vec4 color, float time) {
+  vec4 c = pick(uv);
+  float d = distance(uv, vec2(0.5)) * 1.4142;
+  c.rgb *= 1.0 - smoothstep(0.45, 1.0, d) * 0.6;
+  return c;
+}`,
+  },
+  {
+    name: 'scanlines',
+    where: 'wall',
+    code: `// faint lines, and a bright band that wanders down the wall
+vec4 effect(vec2 uv, vec4 color, float time) {
+  vec4 c = pick(uv);
+  float line = sin(uv.y * 600.0) * 0.5 + 0.5;
+  float band = 1.0 - smoothstep(0.0, 0.08, abs(fract(uv.y + time * 0.08) - 0.5));
+  c.rgb *= 0.93 + line * 0.07;
+  c.rgb += band * 0.05;
+  return c;
+}`,
+  },
+];
+
 /** Split the text of a text box into shaders. Empty parts are dropped. */
 export function splitShaders(code: string): string[] {
   return code
@@ -53,15 +212,17 @@ export function splitShaders(code: string): string[] {
 /**
  * The vertex shader of every pass: a quad. `aCorner` is (0, 0) at the
  * top-left of the picture and (1, 1) at the bottom-right, so vUv runs
- * downwards like the uv the user sees.
+ * downwards like the uv the user sees. uRect says which part of the
+ * target the quad covers, in clip space: left, top, right, bottom.
  */
 export const QUAD_VERTEX_SHADER = `
 attribute vec2 aPos;
 attribute vec2 aCorner;
+uniform vec4 uRect;
 varying vec2 vUv;
 void main() {
   vUv = aCorner;
-  gl_Position = vec4(aPos, 0.0, 1.0);
+  gl_Position = vec4(mix(uRect.xy, uRect.zw, aCorner), 0.0, 1.0);
 }`;
 
 /**

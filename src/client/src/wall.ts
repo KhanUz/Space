@@ -262,6 +262,7 @@ export class Wall {
   private uploadCards(event: CanvasPaintEvent): void {
     const changed = event.changedElements;
     let waiting = false;
+    let uploaded = false;
     for (const entry of this.elements.values()) {
       const touched = changed.some((el) => el === entry.el || entry.el.contains(el));
       if (entry.tex && !entry.stale && !touched) continue;
@@ -269,11 +270,15 @@ export class Wall {
       try {
         this.gl.upload(entry.tex, entry.el, entry.w, entry.h);
         entry.stale = false;
+        uploaded = true;
       } catch {
         waiting = true; // no picture of the card yet
       }
     }
-    this.markDirty();
+    // A card with a new picture needs one more frame to show it. A paint
+    // that changed nothing (the usual case while a shader animates) must
+    // not ask for the 2D layers to be drawn and uploaded again.
+    if (uploaded) this.markDirty();
     if (waiting) this.canvas.requestPaint();
   }
 

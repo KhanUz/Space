@@ -1,41 +1,75 @@
-// Layouts for the two worlds.
+import type { CardData } from './templates';
+
+// Layouts for the two walls.
 //
 // PUBLIC: rect layout set by the server/admin (later). For now the client
 //         renders a fixed symmetric rect arrangement — no user editing.
-// PRIVATE: user-editable free layout. Cards carry {x, y, wCells, hCells}
+// PRIVATE: user-editable free layout. Cards carry {cx, cy, wCells, hCells}
 //          and the user drags/resizes them. Persisted in localStorage
 //          until the backend replaces it (M3).
 
 export interface LayoutCard {
   id: string;
   kind: 'news' | 'event' | 'comment' | 'note' | 'photo' | 'widget';
+  /** The card's name, and the title when the card has no data. */
   label: string;
   /** cell coords + span (golden-ratio cells, see shared/coords.ts) */
   cx: number;
   cy: number;
   wCells: number;
   hCells: number;
+  /** Text for the template of the card's kind, by slot name. */
+  data?: CardData;
+  /**
+   * HTML the user wrote for their own wall. It is limited to the allowlist
+   * in sanitize.ts when it is saved and again before it is rendered.
+   */
+  html?: string;
 }
 
 // ---- Public layout (admin-defined, hardcoded rect for now) ----
 
 export function publicLayout(): LayoutCard[] {
-  // A tidy row of news slots + two event slots, mirrored around origin.
-  // Positions are in cells; 1 cell = 162x100 world units.
-  const out: LayoutCard[] = [];
-  const kinds: LayoutCard['kind'][] = ['news', 'news', 'event', 'news', 'comment'];
-  for (let i = 0; i < kinds.length; i++) {
-    out.push({
-      id: `pub-${i}`,
-      kind: kinds[i],
-      label: kinds[i],
-      cx: -2 + i,
-      cy: 0,
-      wCells: 1,
-      hCells: 1,
-    });
-  }
-  return out;
+  // A row of news slots with an event and a comment, mirrored around the
+  // origin. Positions are in cells; 1 cell = 162x100 world units.
+  const cards: Array<Pick<LayoutCard, 'kind' | 'label' | 'data'>> = [
+    {
+      kind: 'news', label: 'library',
+      data: {
+        source: 'Bingyan', time: '2h',
+        title: 'Library stays open round the clock from Dec 15',
+        body: 'Reading rooms 1 to 3 keep open through the exam weeks. Bring your campus card.',
+      },
+    },
+    {
+      kind: 'news', label: 'shuttle',
+      data: {
+        source: 'Logistics', time: '5h',
+        title: 'Late shuttle line added between the two campuses',
+        body: 'Leaves every 20 minutes from 21:00 to midnight, seven days a week.',
+      },
+    },
+    {
+      kind: 'event', label: 'concert',
+      data: {
+        time: 'Fri 19:00', title: 'Winter concert', place: 'Main hall',
+        body: 'Six campus bands, one night. Free entry, seats on a first-come basis.',
+      },
+    },
+    {
+      kind: 'news', label: 'hackathon',
+      data: {
+        source: 'Bingyan', time: '1d',
+        title: 'Hackathon submissions open on Dec 11',
+        body: 'The form closes on Dec 12 at 24:00. Bring your demo to the booth on Dec 13.',
+      },
+    },
+    {
+      kind: 'comment', label: 'question',
+      data: { author: 'a student', expires: 'expires in 2h', body: 'Is anyone going to the concert on Friday?' },
+    },
+  ];
+  return cards.map((card, i) => ({ id: `pub-${i}`, cx: -2 + i, cy: 0, wCells: 1, hCells: 1, ...card }));
 }
 
 // ---- Private layout (user-editable) ----
@@ -44,11 +78,26 @@ const PRIV_KEY = 'todaywall.layout.private';
 
 export function defaultPrivateLayout(): LayoutCard[] {
   return [
-    { id: 'p-weather', kind: 'widget', label: 'weather', cx: -1, cy: -1, wCells: 1, hCells: 1 },
-    { id: 'p-note',    kind: 'note',    label: 'note',    cx:  0, cy: -1, wCells: 2, hCells: 1 },
-    { id: 'p-todo',    kind: 'widget', label: 'todo',    cx: -1, cy:  0, wCells: 1, hCells: 2 },
-    { id: 'p-mark',    kind: 'widget', label: 'marks',   cx:  0, cy:  0, wCells: 1, hCells: 1 },
-    { id: 'p-photo',   kind: 'photo',  label: 'photo',   cx:  1, cy:  0, wCells: 1, hCells: 1 },
+    {
+      id: 'p-weather', kind: 'widget', label: 'weather', cx: -1, cy: -1, wCells: 1, hCells: 1,
+      data: { theme: 'sunny', title: 'Weather', value: '22°', lines: 'Clear\nWind 2 m/s' },
+    },
+    {
+      id: 'p-note', kind: 'note', label: 'note', cx: 0, cy: -1, wCells: 2, hCells: 1,
+      data: { title: 'Today', body: 'Ship the demo\nCall home' },
+    },
+    {
+      id: 'p-todo', kind: 'widget', label: 'todo', cx: -1, cy: 0, wCells: 1, hCells: 2,
+      data: { title: 'Todo', lines: 'Wire HTML cards\nRecord a demo video\nSleep' },
+    },
+    {
+      id: 'p-mark', kind: 'widget', label: 'marks', cx: 0, cy: 0, wCells: 1, hCells: 1,
+      data: { title: 'Marks', value: '3', lines: 'campus news\nweather\ntodo' },
+    },
+    {
+      id: 'p-photo', kind: 'photo', label: 'photo', cx: 1, cy: 0, wCells: 1, hCells: 1,
+      data: { theme: 'night', caption: "Last week's sunset" },
+    },
   ];
 }
 
@@ -58,7 +107,9 @@ export function loadPrivateLayout(): LayoutCard[] {
     if (!raw) return defaultPrivateLayout();
     const parsed = JSON.parse(raw) as LayoutCard[];
     if (!Array.isArray(parsed) || parsed.length === 0) return defaultPrivateLayout();
-    return parsed;
+    // A layout saved before cards had content keeps its cards, with the demo text.
+    const demo = new Map(defaultPrivateLayout().map((c) => [c.id, c.data]));
+    return parsed.map((c) => (c.data || !demo.has(c.id) ? c : { ...c, data: demo.get(c.id) }));
   } catch {
     return defaultPrivateLayout();
   }
@@ -70,6 +121,27 @@ export function savePrivateLayout(cards: LayoutCard[]): void {
   } catch {
     /* non-fatal */
   }
+}
+
+let nextHtmlId = 0;
+
+/**
+ * Put HTML the user wrote into a cell of a private layout: into the card
+ * that covers the cell, or into a new one-cell card there. `html` must
+ * already be limited to the allowlist (see sanitize.ts).
+ */
+export function placeHtml(cards: LayoutCard[], cx: number, cy: number, html: string): LayoutCard[] {
+  const existing = cards.find(
+    (c) => cx >= c.cx && cx < c.cx + c.wCells && cy >= c.cy && cy < c.cy + c.hCells,
+  );
+  if (existing) return cards.map((c) => (c === existing ? { ...c, html } : c));
+  return [
+    ...cards,
+    {
+      id: `p-html-${Date.now().toString(36)}-${nextHtmlId++}`,
+      kind: 'note', label: 'HTML', cx, cy, wCells: 1, hCells: 1, html,
+    },
+  ];
 }
 
 /** Servant of the drag editor: move a card in cell units, no overlap. */

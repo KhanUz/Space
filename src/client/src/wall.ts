@@ -1,31 +1,53 @@
-import { Camera } from './camera';
+import { Camera, isControl } from './camera';
 import { SpatialIndex, cellAt, type Entity } from './spatial';
 import { CELL_W, CELL_H } from '../../shared/coords';
 import { Spaces } from './spaces';
 import {
-  publicLayout, loadPrivateLayout, savePrivateLayout, moveCard, resizeCard,
+  publicLayout, loadPrivateLayout, savePrivateLayout, moveCard, resizeCard, placeHtml,
   type LayoutCard,
 } from './layouts';
+import { cardClassName, cardMarkup } from './templates';
+import { sanitizeHtml } from './sanitize';
 
 // Two separate walls on one canvas: a public wall with an admin-set
 // layout, and a private wall the user edits. Spaces decides which one is
 // shown (see spaces.ts); this class draws and edits the active one.
+//
+// The wall itself (tint, grid, switch ring) is drawn with Canvas 2D, and
+// each card is an HTML element. Chrome 157+ draws those elements into the
+// canvas (the native path). Other browsers show the same elements in a
+// layer above the canvas (the overlay path).
 
-/** A layout card as drawn on the canvas. */
+/** Chrome 157+ can draw HTML elements into a canvas. */
+export const HIC_NATIVE = 'drawElementImage' in CanvasRenderingContext2D.prototype;
+
+/** How cards are put on screen; see the top of the file. */
+export type RenderPath = 'native' | 'overlay';
+
+/** A card of the active layout, as placed on the wall. */
 interface Block extends Entity {
-  label: string;
-  kind: LayoutCard['kind'];
-  wCells: number;
-  hCells: number;
+  card: LayoutCard;
+}
+
+/** The HTML element of a card, and what it was last given. */
+interface CardElement {
+  el: HTMLElement;
+  markup: string;
+  className: string;
+  /** Top-left corner in world units, and size in pixels at normal scale. */
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  /** Overlay path: whether the element is hidden because it is off screen. */
+  offscreen: boolean;
+  /** Canvas path: whether the element takes clicks, which is only while it is drawn. */
+  drawn: boolean;
 }
 
 /** Largest card span in cells; keep in step with resizeCard(). */
 const MAX_SPAN_X = 4;
 const MAX_SPAN_Y = 3;
-
-const KIND_HUE: Record<LayoutCard['kind'], number> = {
-  news: 210, event: 280, comment: 60, note: 150, photo: 0, widget: 180,
-};
 
 /** Dark fade over the cut to another space, so the switch is not abrupt (ms). */
 const FADE_MS = 260;
@@ -34,17 +56,25 @@ export class Wall {
   private ctx: CanvasRenderingContext2D;
   private cam: Camera;
   private spaces: Spaces;
+  private stage: HTMLElement;
+  private overlay: HTMLElement;
   private index = new SpatialIndex<Block>();
   /** Same cards as the index, for hit tests that span more than one cell. */
   private blocks: Block[] = [];
+  /** One HTML element per card of the active wall. */
+  private elements = new Map<string, CardElement>();
+  private path: RenderPath;
   private privateCards: LayoutCard[];
   private hover: string | null = null;
   private dragging: { id: string; offCx: number; offCy: number } | null = null;
+  /** The cell the user last clicked: where "put HTML in a cell" puts it. */
+  private selected: { x: number; y: number } | null = null;
+  private htmlInput!: HTMLTextAreaElement;
+  private putButton!: HTMLButtonElement;
   private dirty = true;
   private fade = 0;
   private lastFrame = 0;
   private lastProgress = 0;
-  private dpr = 1;
 
   constructor(
     private canvas: HTMLCanvasElement,
@@ -54,12 +84,22 @@ export class Wall {
     if (!ctx) throw new Error('2D context unavailable');
     this.ctx = ctx;
     this.hud = hud;
+    this.stage = document.getElementById('stage') as HTMLElement;
+    this.overlay = document.getElementById('wall-overlay') as HTMLElement;
+    this.path = HIC_NATIVE ? 'native' : 'overlay';
+    this.stage.classList.toggle('hic-native', this.path === 'native');
+
+    // Input is taken on the stage, which contains the canvas and the card
+    // layer, so cards behave the same on both paths.
     this.cam = new Camera(canvas, () => {
       this.dirty = true;
-    });
+    }, this.stage);
     this.spaces = new Spaces(this.cam, () => this.onSpaceChange());
     this.cam.onUserZoom = (dir) => this.spaces.userZoom(dir);
     this.privateCards = loadPrivateLayout();
+
+    // Native path: the browser calls this when the canvas should repaint.
+    if (HIC_NATIVE) canvas.onpaint = () => this.draw();
 
     this.rebuildIndex();
     this.attachResize();
@@ -76,32 +116,106 @@ export class Wall {
   private rebuildIndex(): void {
     const cards =
       this.spaces.current === 'private' ? this.privateCards : publicLayout();
-    this.index = new SpatialIndex<Block>();
-    this.blocks = cards.map((c) => ({
-      id: c.id, cx: c.cx, cy: c.cy, label: c.label, kind: c.kind,
-      wCells: c.wCells, hCells: c.hCells,
+    this.blocks = cards.map((card) => ({
+      id: card.id, cx: card.cx, cy: card.cy, card,
     }));
+    this.index = new SpatialIndex<Block>();
     for (const b of this.blocks) this.index.insert(b);
+    this.syncCardElements();
     this.dirty = true;
+  }
+
+  /** Where card elements live on the current path: inside the canvas, or in the layer above it. */
+  private cardHost(): HTMLElement {
+    return this.path === 'native' ? this.canvas : this.overlay;
+  }
+
+  /** Keep one element per card, sized to the card and showing its current content. */
+  private syncCardElements(): void {
+    const live = new Set<string>();
+    for (const { card } of this.blocks) {
+      live.add(card.id);
+      const markup = cardMarkup(card);
+      const className = cardClassName(card);
+      let entry = this.elements.get(card.id);
+      if (!entry) {
+        const el = document.createElement('div');
+        // Chrome draws only children of the canvas that carry this.
+        el.setAttribute('drawable', '');
+        el.className = className;
+        el.innerHTML = markup;
+        this.cardHost().append(el);
+        entry = { el, markup, className, x: 0, y: 0, w: 0, h: 0, offscreen: false, drawn: false };
+        this.elements.set(card.id, entry);
+      }
+      if (entry.markup !== markup) {
+        entry.el.innerHTML = markup;
+        entry.markup = markup;
+      }
+      if (entry.className !== className) {
+        entry.el.className = className;
+        entry.className = className;
+      }
+      entry.x = card.cx * CELL_W;
+      entry.y = card.cy * CELL_H;
+      const w = card.wCells * CELL_W;
+      const h = card.hCells * CELL_H;
+      if (entry.w !== w || entry.h !== h) {
+        entry.el.style.width = `${w}px`;
+        entry.el.style.height = `${h}px`;
+        entry.w = w;
+        entry.h = h;
+      }
+    }
+    for (const [id, entry] of this.elements) {
+      if (live.has(id)) continue;
+      entry.el.remove();
+      this.elements.delete(id);
+    }
   }
 
   private onSpaceChange(): void {
     this.dragging = null;
+    // A cell of the wall just left says nothing about the wall shown now.
+    this.selected = null;
+    this.showReadout();
     this.cam.locked = false;
-    this.hover = null;
-    this.canvas.style.cursor = 'default';
+    this.setHover(null);
+    this.stage.style.cursor = 'default';
     this.fade = 1;
     this.rebuildIndex();
+    this.updateHtmlBox();
+  }
+
+  /** Switch how cards are put on screen. The card elements move between the canvas and the layer. */
+  private setRenderPath(path: RenderPath): void {
+    if (path === this.path) return;
+    this.path = path;
+    this.stage.classList.toggle('hic-native', path === 'native');
+    const host = this.cardHost();
+    for (const entry of this.elements.values()) {
+      entry.el.classList.remove('is-offscreen');
+      entry.offscreen = false;
+      // Whether a card takes clicks is decided again on the path it enters.
+      entry.el.classList.remove('is-drawn');
+      entry.drawn = false;
+      entry.el.style.transform = '';
+      host.append(entry.el);
+    }
+    this.overlay.style.opacity = '1';
+    this.dirty = true;
   }
 
   // ---- sizing ----
 
   private attachResize(): void {
+    // The bitmap stays 1:1 with CSS pixels. Chrome lays out the canvas's
+    // children at the bitmap size, so a sharper bitmap would change how
+    // cards wrap their text (PLAN.md 4.3).
     const fit = () => {
-      this.dpr = Math.min(window.devicePixelRatio || 1, 2);
       const rect = this.canvas.getBoundingClientRect();
-      this.canvas.width = Math.round(rect.width * this.dpr);
-      this.canvas.height = Math.round(rect.height * this.dpr);
+      this.canvas.width = Math.max(1, Math.round(rect.width));
+      this.canvas.height = Math.max(1, Math.round(rect.height));
       this.dirty = true;
     };
     new ResizeObserver(fit).observe(this.canvas);
@@ -111,21 +225,21 @@ export class Wall {
   // ---- pointer: hover, and drag or grow cards in the private wall ----
 
   private attachPointer(): void {
-    const el = this.canvas;
+    const stage = this.stage;
 
     const cellOf = (ev: { clientX: number; clientY: number }) => {
-      const rect = el.getBoundingClientRect();
+      const rect = this.canvas.getBoundingClientRect();
       const w = this.cam.screenToWorld(ev.clientX - rect.left, ev.clientY - rect.top);
       return cellAt(w.x, w.y);
     };
     const blockAt = (c: { x: number; y: number }): Block | null =>
       this.blocks.find(
         (b) =>
-          c.x >= b.cx && c.x < b.cx + b.wCells &&
-          c.y >= b.cy && c.y < b.cy + b.hCells,
+          c.x >= b.card.cx && c.x < b.card.cx + b.card.wCells &&
+          c.y >= b.card.cy && c.y < b.card.cy + b.card.hCells,
       ) ?? null;
 
-    el.addEventListener('pointermove', (e) => {
+    stage.addEventListener('pointermove', (e) => {
       if (this.dragging) {
         const c = cellOf(e);
         const next = moveCard(
@@ -141,55 +255,65 @@ export class Wall {
       }
       if (e.buttons !== 0) return; // panning
       const block = blockAt(cellOf(e));
-      const id = block?.id ?? null;
-      if (id !== this.hover) {
-        this.hover = id;
-        this.dirty = true;
-        el.style.cursor = block
-          ? (this.spaces.current === 'private' ? 'grab' : 'pointer')
-          : 'default';
-      }
+      this.setHover(block?.card.id ?? null);
+      stage.style.cursor = block
+        ? (this.spaces.current === 'private' ? 'grab' : 'pointer')
+        : 'default';
     });
 
-    el.addEventListener('pointerdown', (e) => {
-      if (this.spaces.current !== 'private' || e.button !== 0) return;
+    stage.addEventListener('pointerdown', (e) => {
+      // A press on a control inside a card is left to the control.
+      if (this.spaces.current !== 'private' || e.button !== 0 || isControl(e.target)) return;
       const c = cellOf(e);
       const block = blockAt(c);
       if (!block) return;
-      this.dragging = { id: block.id, offCx: c.x - block.cx, offCy: c.y - block.cy };
+      const { card } = block;
+      this.dragging = { id: card.id, offCx: c.x - card.cx, offCy: c.y - card.cy };
       this.cam.locked = true; // the card moves, not the camera
-      el.setPointerCapture(e.pointerId);
+      stage.setPointerCapture(e.pointerId);
     });
 
     const endDrag = (e: PointerEvent) => {
       if (!this.dragging) return;
       this.dragging = null;
       this.cam.locked = false;
-      el.releasePointerCapture?.(e.pointerId);
+      stage.releasePointerCapture?.(e.pointerId);
       this.dirty = true;
     };
-    el.addEventListener('pointerup', endDrag);
-    el.addEventListener('pointercancel', endDrag);
+    stage.addEventListener('pointerup', endDrag);
+    stage.addEventListener('pointercancel', endDrag);
 
     // Double-click grows a card by one cell each way.
-    el.addEventListener('dblclick', (e) => {
+    stage.addEventListener('dblclick', (e) => {
       if (this.spaces.current !== 'private') return;
       const block = blockAt(cellOf(e));
       if (!block) return;
+      const { card } = block;
       this.privateCards = resizeCard(
-        this.privateCards, block.id, block.wCells + 1, block.hCells + 1,
+        this.privateCards, card.id, card.wCells + 1, card.hCells + 1,
       );
       savePrivateLayout(this.privateCards);
       this.rebuildIndex();
     });
 
-    el.addEventListener('click', (e) => {
+    stage.addEventListener('click', (e) => {
       const c = cellOf(e);
-      const block = blockAt(c);
+      this.selected = { x: c.x, y: c.y };
+      const card = blockAt(c)?.card;
       this.hud.textContent =
         `${this.spaces.current} wall\ncell (${c.x}, ${c.y})\n` +
-        (block ? `${block.label} ${block.wCells}x${block.hCells}` : 'empty');
+        (card ? `${card.label} ${card.wCells}x${card.hCells}` : 'empty');
+      this.updateHtmlBox();
     });
+  }
+
+  /** Highlight the card under the pointer, on whichever path it is shown. */
+  private setHover(id: string | null): void {
+    if (id === this.hover) return;
+    this.elements.get(this.hover ?? '')?.el.classList.remove('is-hover');
+    this.elements.get(id ?? '')?.el.classList.add('is-hover');
+    this.hover = id;
+    this.dirty = true;
   }
 
   // ---- HUD ----
@@ -200,8 +324,10 @@ export class Wall {
     wrap.style.cssText = [
       'position: fixed', 'right: 12px', 'top: 12px', 'z-index: 11',
       'font: 12px/1.7 ui-monospace, monospace', 'color: #8b949e',
-      'background: rgba(13,17,23,0.85)', 'border: 1px solid #21262d',
-      'border-radius: 8px', 'padding: 10px 12px', 'min-width: 230px',
+      // Opaque, so the cards under the panel do not show through its text.
+      'background: #0d1117', 'border: 1px solid #21262d',
+      'border-radius: 8px', 'padding: 10px 12px', 'box-sizing: border-box',
+      'width: 300px', 'max-height: calc(100vh - 24px)', 'overflow-y: auto',
     ].join(';');
 
     const slider = (id: string, label: string, min: number, max: number, step: number) => `
@@ -229,7 +355,23 @@ export class Wall {
       </div>
       <div id="hud-row-repeat">${slider('hud-repeat', 'hit the limit again within', 300, 4000, 100)}</div>
       <div id="hud-row-commit">${slider('hud-commit', 'keep zooming for', 80, 1000, 10)}</div>
-      <div id="hud-hint" style="margin-top:6px;color:#6e7681"></div>`;
+      <div id="hud-hint" style="margin-top:6px;color:#6e7681"></div>
+      <div style="margin-top:8px;border-top:1px solid #21262d;padding-top:6px">
+        cards drawn:
+        <span style="display:inline-flex;gap:6px">
+          <button id="hud-native">into canvas</button>
+          <button id="hud-overlay">as a layer</button>
+        </span>
+        <div id="hud-path-note" style="color:#6e7681"></div>
+      </div>
+      <div style="margin-top:8px;border-top:1px solid #21262d;padding-top:6px">
+        <b>put HTML in a cell</b> <span id="hud-target" style="color:#6e7681"></span>
+        <textarea id="hud-html" rows="4" spellcheck="false"
+          placeholder="&lt;h3&gt;Hello&lt;/h3&gt;&lt;p&gt;Your HTML&lt;/p&gt;"
+          style="display:block;width:100%;box-sizing:border-box;margin-top:4px;padding:4px;resize:vertical;font:12px/1.4 ui-monospace,monospace;color:#c9d1d9;background:#0d1117;border:1px solid #21262d;border-radius:4px"></textarea>
+        <button id="hud-put" style="margin-top:4px;width:100%">put in the selected cell</button>
+        <div style="color:#6e7681">on your wall only: click a cell, then put HTML into it</div>
+      </div>`;
     document.body.appendChild(wrap);
 
     const $ = (id: string) => document.getElementById(id) as HTMLElement;
@@ -279,6 +421,60 @@ export class Wall {
 
     $('hud-public').addEventListener('click', () => this.spaces.goTo('public'));
     $('hud-private').addEventListener('click', () => this.spaces.goTo('private'));
+
+    // Render path: the native one only where the browser has it.
+    const native = $('hud-native') as HTMLButtonElement;
+    const overlay = $('hud-overlay') as HTMLButtonElement;
+    native.disabled = !HIC_NATIVE;
+    const showPath = () => {
+      native.style.fontWeight = this.path === 'native' ? '700' : '400';
+      overlay.style.fontWeight = this.path === 'overlay' ? '700' : '400';
+      $('hud-path-note').textContent = HIC_NATIVE ? '' : 'this browser cannot draw into the canvas';
+    };
+    native.addEventListener('click', () => {
+      this.setRenderPath('native');
+      showPath();
+    });
+    overlay.addEventListener('click', () => {
+      this.setRenderPath('overlay');
+      showPath();
+    });
+    showPath();
+
+    this.htmlInput = $('hud-html') as HTMLTextAreaElement;
+    this.putButton = $('hud-put') as HTMLButtonElement;
+    this.putButton.addEventListener('click', () => this.putHtml());
+    this.htmlInput.addEventListener('input', () => this.updateHtmlBox());
+    this.updateHtmlBox();
+    this.showReadout();
+  }
+
+  /** Text of the readout at the top left: the wall shown, and the cell selected last. */
+  private showReadout(): void {
+    this.hud.textContent =
+      `${this.spaces.current} wall\n` +
+      (this.selected ? `cell (${this.selected.x}, ${this.selected.y})` : 'click a cell');
+  }
+
+  /** Put the HTML from the HUD into the selected cell of the private wall. */
+  private putHtml(): void {
+    if (this.spaces.current !== 'private' || !this.selected) return;
+    const html = sanitizeHtml(this.htmlInput.value);
+    if (!html.trim()) return; // nothing in it was allowed
+    this.privateCards = placeHtml(this.privateCards, this.selected.x, this.selected.y, html);
+    savePrivateLayout(this.privateCards);
+    this.rebuildIndex();
+  }
+
+  /** Keep the "put HTML in a cell" controls in step with the selected cell and the wall shown. */
+  private updateHtmlBox(): void {
+    const onPrivateWall = this.spaces.current === 'private';
+    document.getElementById('hud-target')!.textContent = this.selected
+      ? `cell (${this.selected.x}, ${this.selected.y})`
+      : 'no cell selected';
+    this.putButton.disabled =
+      !onPrivateWall || !this.selected || this.htmlInput.value.trim() === '';
+    this.putButton.title = onPrivateWall ? '' : 'switch to your wall first';
   }
 
   private updateHudLive(): void {
@@ -319,22 +515,30 @@ export class Wall {
 
     this.updateHudLive();
     if (this.dirty) {
-      this.draw();
       this.dirty = false;
+      if (this.path === 'native') {
+        // The browser paints, then calls onpaint, which redraws everything.
+        this.markDrawnCards();
+        this.canvas.requestPaint();
+      } else {
+        this.draw();
+        this.placeCards();
+      }
     }
     requestAnimationFrame(this.loop);
   }
 
   // ---- rendering ----
 
+  /** The wall and, on the native path, the cards. On that path this runs inside the paint event. */
   private draw(): void {
     const { ctx, cam, canvas } = this;
-    ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
-    ctx.clearRect(0, 0, canvas.clientWidth, canvas.clientHeight);
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
 
     this.drawTint();
     this.drawGrid();
-    this.drawCards();
+    if (this.path === 'native') this.paintCards();
     this.drawSwitchRing();
     if (this.fade > 0) {
       ctx.fillStyle = `rgba(13, 17, 23, ${this.fade})`;
@@ -380,53 +584,79 @@ export class Wall {
     ctx.stroke();
   }
 
-  private drawCards(): void {
-    const { ctx, cam } = this;
-    const privateWall = this.spaces.current === 'private';
+  /** The cards that are at least partly on screen. */
+  private visibleCards(): CardElement[] {
+    const { cam } = this;
     const tl = cam.screenToWorld(0, 0);
     const br = cam.screenToWorld(cam.vw, cam.vh);
     // The index keys a card by its top-left cell, so look one full card
     // span beyond the viewport.
     const padX = MAX_SPAN_X * CELL_W;
     const padY = MAX_SPAN_Y * CELL_H;
-    const visible = this.index.queryRect(
+    const candidates = this.index.queryRect(
       tl.x - padX, tl.y - padY,
       br.x - tl.x + padX * 2, br.y - tl.y + padY * 2,
     );
-
-    for (const b of visible) {
-      const p = cam.worldToScreen(b.cx * CELL_W, b.cy * CELL_H);
-      const sw = b.wCells * CELL_W * cam.zoom;
-      const sh = b.hCells * CELL_H * cam.zoom;
-      if (sw < 1 || sh < 1) continue;
-      if (p.x + sw < 0 || p.y + sh < 0 || p.x > cam.vw || p.y > cam.vh) continue;
-
-      const hovered = b.id === this.hover;
-      const hue = KIND_HUE[b.kind];
-      const pad = Math.min(3 * cam.zoom, sw / 6, sh / 6);
-
-      ctx.fillStyle = `hsl(${hue} 45% ${hovered ? 42 : privateWall ? 33 : 26}%)`;
-      ctx.strokeStyle = hovered
-        ? 'rgba(255,255,255,0.9)'
-        : `hsl(${hue} 60% 55% / ${privateWall ? 0.9 : 0.7})`;
-      ctx.lineWidth = hovered ? 2 : 1;
-      ctx.beginPath();
-      ctx.roundRect(
-        p.x + pad, p.y + pad, sw - pad * 2, sh - pad * 2,
-        Math.min(6 * cam.zoom, sw / 4, sh / 4),
-      );
-      ctx.fill();
-      ctx.stroke();
-
-      if (sw > 56 && sh > 18) {
-        const span = b.wCells * b.hCells > 1 ? ` ${b.wCells}×${b.hCells}` : '';
-        ctx.fillStyle = 'rgba(230, 237, 243, 0.92)';
-        ctx.font = `${Math.max(10, 13 * cam.zoom)}px ui-monospace, monospace`;
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(`${b.label}${span}`, p.x + sw / 2, p.y + sh / 2);
-      }
+    const out: CardElement[] = [];
+    for (const b of candidates) {
+      const c = this.elements.get(b.id);
+      if (!c) continue;
+      const p = cam.worldToScreen(c.x, c.y);
+      const sw = c.w * cam.zoom;
+      const sh = c.h * cam.zoom;
+      const onScreen =
+        sw >= 1 && sh >= 1 &&
+        p.x + sw >= 0 && p.y + sh >= 0 && p.x <= cam.vw && p.y <= cam.vh;
+      if (onScreen) out.push(c);
     }
+    return out;
+  }
+
+  /**
+   * Canvas path: only the cards about to be drawn take clicks. Chrome
+   * leaves a card's click area where it was last drawn, so a card that
+   * has left the screen has to be switched off, or it would still take
+   * clicks where it used to be.
+   */
+  private markDrawnCards(): void {
+    const visible = new Set(this.visibleCards());
+    for (const entry of this.elements.values()) {
+      const drawn = visible.has(entry);
+      if (drawn === entry.drawn) continue;
+      entry.el.classList.toggle('is-drawn', drawn);
+      entry.drawn = drawn;
+    }
+  }
+
+  /** Native path: draw each visible card where its cell is on screen. */
+  private paintCards(): void {
+    const { ctx, cam } = this;
+    for (const c of this.visibleCards()) {
+      const p = cam.worldToScreen(c.x, c.y);
+      ctx.save();
+      ctx.translate(p.x, p.y);
+      ctx.scale(cam.zoom, cam.zoom);
+      ctx.drawElementImage(c.el, 0, 0);
+      ctx.restore();
+    }
+  }
+
+  /** Overlay path: move each card element to where its cell is on screen. */
+  private placeCards(): void {
+    const { cam } = this;
+    const visible = new Set(this.visibleCards());
+    for (const c of this.elements.values()) {
+      const off = !visible.has(c);
+      if (off !== c.offscreen) {
+        c.el.classList.toggle('is-offscreen', off);
+        c.offscreen = off;
+      }
+      if (off) continue;
+      const p = cam.worldToScreen(c.x, c.y);
+      c.el.style.transform = `translate(${p.x}px, ${p.y}px) scale(${cam.zoom})`;
+    }
+    // The switch fade covers the canvas, so the layer above it fades too.
+    this.overlay.style.opacity = String(1 - this.fade);
   }
 
   /** Ring that fills while the user keeps zooming towards a switch. */

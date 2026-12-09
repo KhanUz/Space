@@ -14,12 +14,25 @@
         background: #0d1117;
         touch-action: none;
       }
-      #wall {
+      /* The stage holds the canvas and the card layer, so pointer input
+         from both reaches the wall's handlers. */
+      #stage {
         position: fixed;
+        inset: 0;
+      }
+      #wall {
+        position: absolute;
         inset: 0;
         width: 100%;
         height: 100%;
         display: block;
+      }
+      /* Cards on the layer path (browsers that cannot draw into a canvas). */
+      #wall-overlay {
+        position: absolute;
+        inset: 0;
+        overflow: hidden;
+        pointer-events: none;
       }
       #hud {
         position: fixed;
@@ -38,7 +51,12 @@
     </style>
   </head>
   <body>
-    <canvas id="wall"></canvas>
+    <!-- content="drawable" and layoutsubtree let Chrome 157+ draw the
+         canvas's children into it (the second is for older Chromium). -->
+    <div id="stage">
+      <canvas id="wall" content="drawable" layoutsubtree></canvas>
+      <div id="wall-overlay"></div>
+    </div>
     <div id="hud"></div>
     <script type="module" src="./src/main.ts"></script>
   </body>

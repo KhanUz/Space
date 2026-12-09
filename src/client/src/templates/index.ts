@@ -1,0 +1,123 @@
+import type { LayoutCard } from '../layouts';
+import { sanitizeHtml } from '../sanitize';
+
+// Card templates, one per card kind. A template returns the HTML that goes
+// inside the card element and the CSS classes for that element.
+//
+// Every value from the card's data is inserted as escaped text, so data can
+// never turn into markup. HTML written by the user is the exception: it goes
+// through the allowlist in sanitize.ts when it is saved and again before it
+// is rendered (see cardMarkup).
+
+export type CardData = Record<string, string>;
+
+export interface CardTemplate {
+  html: string;
+  /** Classes for the card element besides the base class. */
+  className: string;
+}
+
+/** Themes a card can ask for with data.theme; see cards.css. */
+const THEMES = ['sunny', 'rainy', 'night', 'snowy'];
+
+/** Escape text for an HTML text node or attribute value. */
+function esc(value: string): string {
+  return value.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+}
+
+/** Escape text, then keep its line breaks. */
+function lines(text: string): string {
+  return esc(text).replace(/\n/g, '<br>');
+}
+
+function news(d: CardData): CardTemplate {
+  return {
+    className: 'card--news',
+    html:
+      `<div class="card__meta"><span class="card__source">${esc(d.source ?? 'Bingyan')}</span>` +
+      (d.time ? `<time>${esc(d.time)}</time>` : '') +
+      `</div>` +
+      `<h3 class="card__title">${esc(d.title ?? '')}</h3>` +
+      (d.body ? `<p class="card__body">${esc(d.body)}</p>` : ''),
+  };
+}
+
+function event(d: CardData): CardTemplate {
+  return {
+    className: 'card--event',
+    html:
+      `<div class="card__meta">${d.time ? `<time>${esc(d.time)}</time>` : ''}</div>` +
+      `<h3 class="card__title">${esc(d.title ?? '')}</h3>` +
+      (d.body ? `<p class="card__body">${esc(d.body)}</p>` : '') +
+      (d.place ? `<div class="card__place">${esc(d.place)}</div>` : ''),
+  };
+}
+
+function comment(d: CardData): CardTemplate {
+  return {
+    className: 'card--comment',
+    html:
+      `<div class="card__meta"><span class="card__source">${esc(d.author ?? 'someone')}</span>` +
+      (d.expires ? `<span class="card__expires">${esc(d.expires)}</span>` : '') +
+      `</div>` +
+      `<p class="card__body card__body--primary">${lines(d.body ?? '')}</p>`,
+  };
+}
+
+function note(d: CardData): CardTemplate {
+  return {
+    className: 'card--note',
+    html:
+      (d.title ? `<h3 class="card__title">${esc(d.title)}</h3>` : '') +
+      `<p class="card__body card__body--primary">${lines(d.body ?? '')}</p>`,
+  };
+}
+
+function photo(d: CardData): CardTemplate {
+  // Card images come from the app's own image route; anything else is not shown.
+  const src = d.src && d.src.startsWith('/images/') ? esc(d.src) : '';
+  return {
+    className: 'card--photo',
+    html:
+      `<div class="card__image">${src ? `<img src="${src}" alt="">` : ''}</div>` +
+      (d.caption ? `<div class="card__caption">${esc(d.caption)}</div>` : ''),
+  };
+}
+
+function widgetFrame(d: CardData): CardTemplate {
+  const items = (d.lines ?? '')
+    .split('\n')
+    .filter(Boolean)
+    .map((line) => `<li>${esc(line)}</li>`)
+    .join('');
+  return {
+    className: 'card--widget',
+    html:
+      (d.title ? `<div class="card__meta">${esc(d.title)}</div>` : '') +
+      (d.value ? `<div class="card__value">${esc(d.value)}</div>` : '') +
+      (items ? `<ul class="card__list">${items}</ul>` : ''),
+  };
+}
+
+const TEMPLATES: Record<LayoutCard['kind'], (d: CardData) => CardTemplate> = {
+  news, event, comment, note, photo, widget: widgetFrame,
+};
+
+/** The HTML inside a card element: the user's own (cleaned), or the template of its kind. */
+export function cardMarkup(card: LayoutCard): string {
+  if (card.html) return sanitizeHtml(card.html);
+  // A card without data, such as one saved before cards had content, is titled by its label.
+  return TEMPLATES[card.kind]({ title: card.label, ...card.data }).html;
+}
+
+/** The classes of a card element: the base class, its kind, and its theme if it asks for one. */
+export function cardClassName(card: LayoutCard): string {
+  const theme = card.data?.theme;
+  return [
+    'card',
+    card.html ? 'card--custom' : TEMPLATES[card.kind](card.data ?? {}).className,
+    theme && THEMES.includes(theme) ? `theme--${theme}` : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
+}

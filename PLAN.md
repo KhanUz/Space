@@ -83,7 +83,9 @@ Feature detect: `const NATIVE = 'drawElementImage' in CanvasRenderingContext2D.p
 
 ### 4.3 Known constraints to encode, not discover later
 
-- `drawElementImage` draws the **last snapshot** — pan/zoom are cheap blits, but scaling a snapshot past ~1.5× softens. Mitigation: cards lay out at world size × devicePixelRatio; accept minor softness at high zoom; never re-layout per frame.
+- `drawElementImage` draws the **last snapshot** — pan/zoom are cheap blits, but scaling a snapshot past ~1.5× softens. Mitigation (decided Dec 9): the canvas bitmap stays **1:1 with CSS pixels**, with no devicePixelRatio scaling. Chrome lays out the canvas's children at the bitmap size, so a sharper bitmap changes how cards wrap their text and how large their text looks. Accept softness at high zoom; never re-layout per frame.
+- A card Chrome has not painted has no picture to draw: `drawElementImage` throws `InvalidStateError: No cached paint record for element`, and the rest of that frame is not drawn. On the canvas path every card must stay painted: never `visibility: hidden` or `display: none` on a card (a card that is off screen is simply not drawn; hide one with opacity instead). Measured Dec 9 on Chrome 158: the first frame, panning, zooming, a new card, replaced content, moving cards between canvas and layer and switching walls all paint without this error.
+- Reading pixels back from the canvas is unreliable on this device: drawing the canvas into another canvas and calling `getImageData` returns wrong values in headless Chrome without a GPU, although the screen itself is correct. Tests compare screenshots instead. Anything that exports the wall as pixels ("export as PNG" on the cut list) must be checked on a machine with a GPU.
 - Only **direct children** (Chrome 157: any `drawable` descendant) can be drawn — keep one wrapper element per card as the canvas child, content nested inside.
 - CSS transforms on the source element are ignored for drawing — never animate card DOM transforms; animate content (opacity, colors) instead, and let the camera own position.
 - DOM writes inside the paint event apply next frame — content updates are fire-and-forget, no same-frame feedback loops.
@@ -110,6 +112,10 @@ Canvas, camera, cell system, spatial index, demo blocks, shape research. Remaini
 **Done when:** `scripts/verify-m1.mjs` passes — registers two users via HTTP, opens two sockets, A posts to `grid:public` → B and an anonymous socket receive `card:created`; A posts to A's home grid → B receives nothing and B's snapshot excludes it. Two browser tabs show the same live behavior. Permission unit tests green without DB.
 
 ### M2 — Selection, merging, HTML-in-Canvas (Dec 9)
+
+**Status (Dec 9).** The client side was built first, before M1, at the user's request. Done: item 3 (six templates), item 4 (both render paths, chosen by feature detection and switchable in the settings panel) and the transition in item 5 (switching by zooming past a threshold or with the settings buttons). Cards carry `cx, cy, wCells, hCells` in the client and are at most 4×3 cells; on the private wall a card moves by dragging it and grows by one cell each way on a double-click. Not done: the marquee selection and merge of item 1, the server checks of item 2, the two levels of detail in item 5, and item 6, which needs the server. Both layouts are still demo data: the public one is fixed in the client code, the private one is saved in the browser.
+
+Checked so far in headless Chrome 158, on both render paths: the five public cards sit where their cells are at zoom 0.45 to 2.2 and after panning; on the private wall five cards of three shapes (1×1, 2×1 and 1×2 cells) do the same at normal scale, also after one is dragged, grown and added; clicks land on cards where they are drawn and nowhere else; the two paths draw the same cards (149 of 47,040 compared pixels differ, none by more than 5 levels out of 255); a drag pan with 200 cards on the wall runs at 61 frames per second on the canvas path, with no frame longer than 18 ms; the grid lines lie on the cell corners at zoom 0.04, 0.45, 1 and 2.2, and after a pan. Still to check when M1 exists: the two-phone expiry check and `verify-m1`.
 
 1. **Selection tool:** drag a rect over cells → marquee on the world layer → candidate cells highlight; selection must resolve to a rectangle (≤ 4×3 cells for MVP); "merge" creates one card spanning those cells.
 2. **Card model v2:** a card stores `cx, cy, wCells, hCells` (merged rect), not just one cell. Server validates merged rects fit the grid and don't overlap existing cards. Unmerge = delete + re-place.
@@ -228,6 +234,8 @@ Client→server: `join {gridIds}` (≤20), `leave {gridIds}`. Server→client (p
 2. Server sanitize with DOMPurify allowlist: `h1–h6,p,span,strong,em,ul,ol,li,img,div,a(mailto:)`, `style` attr with a CSS property allowlist, `class` restricted to `^cw-` prefix. Strip scripts, event handlers, `url()`, external `src` (only `/images/:id` allowed), iframes, forms.
 3. Sanitized HTML is stored on the card, compiled into a template wrapper at render time; both render paths render it identically.
 4. Length cap 4KB per card. Public-wall custom HTML ships in Phase 2 with moderation tooling.
+
+**Status (Dec 9).** The allowlist exists in the browser only: `src/client/src/sanitize.ts` cleans the HTML when it is saved and again when a card is drawn. **The server check in step 2 is not built.** Until it is, the allowlist runs only in the author's own browser, so it stops an author from breaking their own wall but would not protect anyone else. Custom HTML must not be shown on a wall that another user can see, and the stored HTML must not be trusted, before the server cleans it too on every write.
 
 ### 6.7 Integration registry (`src/server/integrations/` + `src/client/src/integrations/`)
 

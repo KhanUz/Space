@@ -11,6 +11,11 @@ export interface Vec2 {
 export const MIN_ZOOM = 0.04;
 export const MAX_ZOOM = 8;
 
+/** True when an event landed on a control inside a card, which keeps its click. */
+export function isControl(target: EventTarget | null): boolean {
+  return target instanceof Element && target.closest('a, button, input, select, textarea') !== null;
+}
+
 export class Camera {
   /** World position at the center of the viewport. */
   x = 0;
@@ -40,6 +45,11 @@ export class Camera {
   constructor(
     private canvas: HTMLCanvasElement,
     private onChange: () => void,
+    /**
+     * Element that receives pointer input: the canvas, or a stage that
+     * contains it and the card layer.
+     */
+    private input: HTMLElement = canvas,
   ) {
     this.attachInput();
   }
@@ -121,14 +131,15 @@ export class Camera {
   // ---- input ----
 
   private attachInput(): void {
-    const el = this.canvas;
+    const el = this.input;
 
     let dragging = false;
     let lastX = 0, lastY = 0;
     let moved = false;
 
+    // A press on a control inside a card is left to the control.
     el.addEventListener('pointerdown', (e) => {
-      if (e.button !== 0 || this.locked) return;
+      if (e.button !== 0 || this.locked || isControl(e.target)) return;
       dragging = true;
       moved = false;
       lastX = e.clientX;

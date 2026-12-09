@@ -210,6 +210,18 @@ export function splitShaders(code: string): string[] {
 }
 
 /**
+ * Whether a shader's source anywhere reads `time`. A shader that does not
+ * cannot change after its first frame, so the wall stops redrawing while
+ * only such shaders are on: the frame loop sleeps until something else
+ * changes. The test is over the text, before compiling, so a shader that
+ * names `time` only in a comment is treated as still.
+ */
+export function shaderAnimates(code: string): boolean {
+  // "time" as a whole word, not "time" inside "runtime" or a name.
+  return /\btime\b/.test(code);
+}
+
+/**
  * The vertex shader of every pass: a quad. `aCorner` is (0, 0) at the
  * top-left of the picture and (1, 1) at the bottom-right, so vUv runs
  * downwards like the uv the user sees. uRect says which part of the

@@ -15,7 +15,7 @@ import { sanitizeHtml } from './sanitize';
 import { WallGL, type CardDraw } from './gl';
 import {
   CARD_SHADER_EXAMPLE, WALL_SHADER_EXAMPLE, SHADER_PRESETS, splitShaders, compileEffect,
-  loadWallShader, saveWallShader,
+  loadWallShader, saveWallShader, shaderAnimates,
 } from './shaders';
 
 // Two separate walls on one canvas: a public wall with an admin-set
@@ -63,6 +63,8 @@ interface CardElement {
   /** The shaders of the card, compiled. One pass each, in order. */
   programs: WebGLProgram[];
   shaderCode: string;
+  /** Whether the card's shader reads `time`, so the wall redraws for it. */
+  animates: boolean;
   /** Whether the browser was told where the card is drawn. */
   placed: boolean;
   /** The last position told to the browser, to skip calls that repeat it. */
@@ -229,7 +231,8 @@ export class Wall {
         this.canvas.append(el);
         entry = {
           el, markup, className, x: 0, y: 0, w: 0, h: 0, drawn: false,
-          stale: true, scale: 1, programs: [], shaderCode: '', placed: false, placedAt: '',
+          stale: true, scale: 1, programs: [], shaderCode: '', animates: false,
+          placed: false, placedAt: '',
         };
         this.elements.set(card.id, entry);
       }
@@ -265,6 +268,7 @@ export class Wall {
         const old = entry.programs;
         entry.shaderCode = code;
         entry.programs = this.compileShaders(code);
+        entry.animates = shaderAnimates(code);
         // The replaced programs are dropped, so a GPU feature is not held
         // by programs that no card shows any more.
         for (const p of old) this.gl.releaseProgram(p);
@@ -351,6 +355,7 @@ export class Wall {
       }
     }
     this.wallProgram = program;
+    this.wallAnimates = program !== null && shaderAnimates(code ?? '');
     if (save) saveWallShader(this.spaces.current, program ? code : null);
     this.markDirty();
     return {};
@@ -986,8 +991,10 @@ export class Wall {
       this.lastScale = this.pictureScale();
       this.rebuildIndex();
     }
-    // A shader that animates needs a new frame all the time.
-    if (this.wallProgram || this.anyCardShader()) this.dirty = true;
+    // A shader that reads `time` needs a new frame all the time; one
+    // that does not is still after its first frame, so the wall sleeps
+    // until something else changes.
+    if (this.wallAnimates || this.anyCardAnimates()) this.dirty = true;
     if (this.dirty) {
       this.dirty = false;
       // The frame itself is drawn when the browser paints (canvas.onpaint),
@@ -1003,12 +1010,16 @@ export class Wall {
    */
   private shadedCount = 0;
 
-  private anyCardShader(): boolean {
+  /** Whether a card on screen has a shader that reads `time`. */
+  private anyCardAnimates(): boolean {
     return this.shadedCount > 0;
   }
 
   /** The resolution step the cards were last laid out at. */
   private lastScale = 0;
+
+  /** Whether the wall's shader reads `time`. */
+  private wallAnimates = false;
 
   /** The clock cards show the time; it changes once a minute. */
   private clockMinute = -1;
@@ -1253,7 +1264,7 @@ export class Wall {
         entry.el.classList.toggle('is-drawn', drawn);
         entry.drawn = drawn;
       }
-      if (drawn && entry.programs.length > 0) shaded++;
+      if (drawn && entry.animates) shaded++;
     }
     this.shadedCount = shaded;
     if (freshClock) this.clockMinute = -1;

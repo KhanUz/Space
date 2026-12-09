@@ -1,4 +1,5 @@
 import type { CardData } from './templates';
+import { MAX_CARD_W, MAX_CARD_H } from '../../shared/coords';
 
 // Layouts for the two walls.
 //
@@ -123,27 +124,6 @@ export function savePrivateLayout(cards: LayoutCard[]): void {
   }
 }
 
-let nextHtmlId = 0;
-
-/**
- * Put HTML the user wrote into a cell of a private layout: into the card
- * that covers the cell, or into a new one-cell card there. `html` must
- * already be limited to the allowlist (see sanitize.ts).
- */
-export function placeHtml(cards: LayoutCard[], cx: number, cy: number, html: string): LayoutCard[] {
-  const existing = cards.find(
-    (c) => cx >= c.cx && cx < c.cx + c.wCells && cy >= c.cy && cy < c.cy + c.hCells,
-  );
-  if (existing) return cards.map((c) => (c === existing ? { ...c, html } : c));
-  return [
-    ...cards,
-    {
-      id: `p-html-${Date.now().toString(36)}-${nextHtmlId++}`,
-      kind: 'note', label: 'HTML', cx, cy, wCells: 1, hCells: 1, html,
-    },
-  ];
-}
-
 /** Servant of the drag editor: move a card in cell units, no overlap. */
 export function moveCard(cards: LayoutCard[], id: string, cx: number, cy: number): LayoutCard[] {
   const card = cards.find((c) => c.id === id);
@@ -162,8 +142,8 @@ export function resizeCard(
 ): LayoutCard[] {
   const card = cards.find((c) => c.id === id);
   if (!card) return cards;
-  const w = Math.max(1, Math.min(4, wCells));
-  const h = Math.max(1, Math.min(3, hCells));
+  const w = Math.max(1, Math.min(MAX_CARD_W, wCells));
+  const h = Math.max(1, Math.min(MAX_CARD_H, hCells));
   const others = cards.filter((c) => c.id !== id);
   const hits = (a: LayoutCard) =>
     card.cx < a.cx + a.wCells && card.cx + w > a.cx &&

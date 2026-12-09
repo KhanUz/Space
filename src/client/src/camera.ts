@@ -28,6 +28,12 @@ export class Camera {
    */
   locked = false;
 
+  /**
+   * When false, a one-finger drag never pans (e.g. while the selection
+   * tool draws its rectangle). Wheel and pinch zoom still work.
+   */
+  panEnabled = true;
+
   minZoom = MIN_ZOOM;
   maxZoom = MAX_ZOOM;
 
@@ -139,7 +145,7 @@ export class Camera {
 
     // A press on a control inside a card is left to the control.
     el.addEventListener('pointerdown', (e) => {
-      if (e.button !== 0 || this.locked || isControl(e.target)) return;
+      if (e.button !== 0 || this.locked || !this.panEnabled || isControl(e.target)) return;
       dragging = true;
       moved = false;
       lastX = e.clientX;
@@ -150,7 +156,7 @@ export class Camera {
     });
 
     el.addEventListener('pointermove', (e) => {
-      if (!dragging || this.locked) return;
+      if (!dragging || this.locked || !this.panEnabled) return;
       const dx = e.clientX - lastX;
       const dy = e.clientY - lastY;
       lastX = e.clientX;

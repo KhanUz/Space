@@ -12,3 +12,7 @@ export const CELL_SHAPE: CellShape = 'rectangle';
 // Rectangle cell: width × height in world units (golden ratio).
 export const CELL_W = CELL * 1.618; // ≈ 162
 export const CELL_H = CELL;         // 100
+
+/** Largest card, in cells. A selection is cut to this when it is dragged or resized. */
+export const MAX_CARD_W = 4;
+export const MAX_CARD_H = 4;

@@ -1,11 +1,14 @@
 import { Camera, isControl } from './camera';
 import { SpatialIndex, cellAt, type Entity } from './spatial';
-import { CELL_W, CELL_H } from '../../shared/coords';
+import { CELL_W, CELL_H, MAX_CARD_W, MAX_CARD_H } from '../../shared/coords';
 import { Spaces } from './spaces';
 import {
-  publicLayout, loadPrivateLayout, savePrivateLayout, moveCard, resizeCard, placeHtml,
+  publicLayout, loadPrivateLayout, savePrivateLayout, moveCard, resizeCard,
   type LayoutCard,
 } from './layouts';
+import {
+  rectBetween, resizeRect, rectLabel, singleCell, placeHtml, touchesCard, type CellRect,
+} from './selection';
 import { cardClassName, cardMarkup } from './templates';
 import { sanitizeHtml } from './sanitize';
 
@@ -23,6 +26,12 @@ export const HIC_NATIVE = 'drawElementImage' in CanvasRenderingContext2D.prototy
 
 /** How cards are put on screen; see the top of the file. */
 export type RenderPath = 'native' | 'overlay';
+
+/**
+ * What a drag on the wall does in the private wall: 'move' pans the wall
+ * or drags a card, 'select' draws a rectangle of cells.
+ */
+export type Tool = 'move' | 'select';
 
 /** A card of the active layout, as placed on the wall. */
 interface Block extends Entity {
@@ -46,8 +55,8 @@ interface CardElement {
 }
 
 /** Largest card span in cells; keep in step with resizeCard(). */
-const MAX_SPAN_X = 4;
-const MAX_SPAN_Y = 3;
+const MAX_SPAN_X = MAX_CARD_W;
+const MAX_SPAN_Y = MAX_CARD_H;
 
 /** Dark fade over the cut to another space, so the switch is not abrupt (ms). */
 const FADE_MS = 260;
@@ -67,10 +76,17 @@ export class Wall {
   private privateCards: LayoutCard[];
   private hover: string | null = null;
   private dragging: { id: string; offCx: number; offCy: number } | null = null;
-  /** The cell the user last clicked: where "put HTML in a cell" puts it. */
-  private selected: { x: number; y: number } | null = null;
+  private tool: Tool = 'move';
+  /** The cells chosen on the private wall: where "put HTML" puts it. */
+  private selection: CellRect | null = null;
+  /** A selection being dragged out: the cell where the drag began, and its pointer. */
+  private marquee: { pointerId: number; anchor: { x: number; y: number } } | null = null;
+  private moveButton!: HTMLButtonElement;
+  private selectButton!: HTMLButtonElement;
   private htmlInput!: HTMLTextAreaElement;
   private putButton!: HTMLButtonElement;
+  private colsInput!: HTMLInputElement;
+  private rowsInput!: HTMLInputElement;
   private dirty = true;
   private fade = 0;
   private lastFrame = 0;
@@ -176,9 +192,9 @@ export class Wall {
 
   private onSpaceChange(): void {
     this.dragging = null;
-    // A cell of the wall just left says nothing about the wall shown now.
-    this.selected = null;
-    this.showReadout();
+    // A selection of the wall just left says nothing about the wall shown now.
+    this.marquee = null;
+    this.setSelection(null);
     this.cam.locked = false;
     this.setHover(null);
     this.stage.style.cursor = 'default';
@@ -240,6 +256,10 @@ export class Wall {
       ) ?? null;
 
     stage.addEventListener('pointermove', (e) => {
+      if (this.marquee?.pointerId === e.pointerId) {
+        this.setSelection(rectBetween(this.marquee.anchor, cellOf(e)));
+        return;
+      }
       if (this.dragging) {
         const c = cellOf(e);
         const next = moveCard(
@@ -256,19 +276,27 @@ export class Wall {
       if (e.buttons !== 0) return; // panning
       const block = blockAt(cellOf(e));
       this.setHover(block?.card.id ?? null);
-      stage.style.cursor = block
-        ? (this.spaces.current === 'private' ? 'grab' : 'pointer')
-        : 'default';
+      stage.style.cursor = this.tool === 'select'
+        ? (block ? 'cell' : 'crosshair')
+        : block
+          ? (this.spaces.current === 'private' ? 'grab' : 'pointer')
+          : 'default';
     });
 
-    // Where the pointer went down. A press that then moved is a pan or
-    // a card drag, and must not also count as a click on a cell.
+    // Where the pointer went down. A press that then moved is a pan, a
+    // card drag or a selection, and must not also count as a click on a cell.
     let downAt: { x: number; y: number } | null = null;
 
     stage.addEventListener('pointerdown', (e) => {
       downAt = { x: e.clientX, y: e.clientY };
       // A press on a control inside a card is left to the control.
       if (this.spaces.current !== 'private' || e.button !== 0 || isControl(e.target)) return;
+      if (this.tool === 'select') {
+        // The camera does not pan while the select tool is on.
+        this.marquee = { pointerId: e.pointerId, anchor: cellOf(e) };
+        stage.setPointerCapture(e.pointerId);
+        return;
+      }
       const c = cellOf(e);
       const block = blockAt(c);
       if (!block) return;
@@ -276,6 +304,23 @@ export class Wall {
       this.dragging = { id: card.id, offCx: c.x - card.cx, offCy: c.y - card.cy };
       this.cam.locked = true; // the card moves, not the camera
       stage.setPointerCapture(e.pointerId);
+    });
+
+    const endMarquee = (e: PointerEvent) => {
+      if (this.marquee?.pointerId !== e.pointerId) return;
+      this.marquee = null;
+      stage.releasePointerCapture?.(e.pointerId);
+      this.updateHtmlBox();
+    };
+    stage.addEventListener('pointerup', endMarquee);
+    stage.addEventListener('pointercancel', endMarquee);
+    // A second finger turns the drag into a pinch, which ends the selection.
+    stage.addEventListener('touchstart', (e) => {
+      if (e.touches.length > 1 && this.marquee) {
+        const { pointerId } = this.marquee;
+        this.marquee = null;
+        stage.releasePointerCapture?.(pointerId);
+      }
     });
 
     const endDrag = (e: PointerEvent) => {
@@ -306,13 +351,42 @@ export class Wall {
       downAt = null;
       if (moved) return;
       const c = cellOf(e);
-      this.selected = { x: c.x, y: c.y };
+      this.setSelection(singleCell(c.x, c.y));
       const card = blockAt(c)?.card;
       this.hud.textContent =
         `${this.spaces.current} wall\ncell (${c.x}, ${c.y})\n` +
         (card ? `${card.label} ${card.wCells}x${card.hCells}` : 'empty');
       this.updateHtmlBox();
     });
+
+    // Escape drops the selection.
+    window.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && e.target !== this.htmlInput) this.setSelection(null);
+    });
+  }
+
+  /** Choose the cells the HTML goes into; null for none. */
+  private setSelection(rect: CellRect | null): void {
+    const same = rect && this.selection &&
+      rect.x === this.selection.x && rect.y === this.selection.y &&
+      rect.w === this.selection.w && rect.h === this.selection.h;
+    if (same) return;
+    this.selection = rect;
+    this.showReadout();
+    this.updateHtmlBox();
+    this.dirty = true;
+  }
+
+  /** Switch between dragging and selecting in the private wall. A selection being drawn is dropped. */
+  private setTool(tool: Tool): void {
+    if (tool === this.tool) return;
+    this.tool = tool;
+    this.marquee = null;
+    // The select tool owns drags on empty cells, so the camera stays still.
+    this.cam.panEnabled = tool === 'move';
+    this.moveButton.style.fontWeight = tool === 'move' ? '700' : '400';
+    this.selectButton.style.fontWeight = tool === 'select' ? '700' : '400';
+    this.updateHtmlBox();
   }
 
   /** Highlight the card under the pointer, on whichever path it is shown. */
@@ -373,12 +447,24 @@ export class Wall {
         <div id="hud-path-note" style="color:#6e7681"></div>
       </div>
       <div style="margin-top:8px;border-top:1px solid #21262d;padding-top:6px">
-        <b>put HTML in a cell</b> <span id="hud-target" style="color:#6e7681"></span>
+        <b>put HTML in a selection</b> <span id="hud-target" style="color:#6e7681"></span>
+        <div style="display:flex;align-items:center;gap:6px;margin-top:4px">
+          tool:
+          <button id="hud-move" style="flex:1" title="Drag to pan the wall or move a card">move</button>
+          <button id="hud-select" style="flex:1" title="Drag over cells to select them">select</button>
+        </div>
+        <div style="display:flex;align-items:center;gap:6px;margin-top:4px">
+          selection size (cells):
+          <input id="hud-cols" type="number" min="1" max="${MAX_CARD_W}" value="1" title="cells wide"
+            style="width:48px"> ×
+          <input id="hud-rows" type="number" min="1" max="${MAX_CARD_H}" value="1" title="cells tall"
+            style="width:48px">
+        </div>
         <textarea id="hud-html" rows="4" spellcheck="false"
           placeholder="&lt;h3&gt;Hello&lt;/h3&gt;&lt;p&gt;Your HTML&lt;/p&gt;"
           style="display:block;width:100%;box-sizing:border-box;margin-top:4px;padding:4px;resize:vertical;font:12px/1.4 ui-monospace,monospace;color:#c9d1d9;background:#0d1117;border:1px solid #21262d;border-radius:4px"></textarea>
-        <button id="hud-put" style="margin-top:4px;width:100%">put in the selected cell</button>
-        <div style="color:#6e7681">on your wall only: click a cell, then put HTML into it</div>
+        <button id="hud-put" style="margin-top:4px;width:100%">put in the selected cells</button>
+        <div style="color:#6e7681">on your wall only: with the select tool, drag over cells (up to ${MAX_CARD_W} × ${MAX_CARD_H}); the HTML becomes one card of that size</div>
       </div>`;
     document.body.appendChild(wrap);
 
@@ -453,35 +539,65 @@ export class Wall {
     this.putButton = $('hud-put') as HTMLButtonElement;
     this.putButton.addEventListener('click', () => this.putHtml());
     this.htmlInput.addEventListener('input', () => this.updateHtmlBox());
+
+    this.moveButton = $('hud-move') as HTMLButtonElement;
+    this.selectButton = $('hud-select') as HTMLButtonElement;
+    this.moveButton.addEventListener('click', () => this.setTool('move'));
+    this.selectButton.addEventListener('click', () => this.setTool('select'));
+
+    // Typing a size changes the selection from its top-left corner.
+    const size = () => {
+      if (!this.selection) return;
+      this.setSelection(resizeRect(
+        this.selection, Number(this.colsInput.value), Number(this.rowsInput.value),
+      ));
+    };
+    this.colsInput = $('hud-cols') as HTMLInputElement;
+    this.rowsInput = $('hud-rows') as HTMLInputElement;
+    this.colsInput.addEventListener('input', size);
+    this.rowsInput.addEventListener('input', size);
+    this.tool = 'select';
+    this.setTool('move');
     this.updateHtmlBox();
     this.showReadout();
   }
 
-  /** Text of the readout at the top left: the wall shown, and the cell selected last. */
+  /** Text of the readout at the top left: the wall shown, and the cells selected last. */
   private showReadout(): void {
+    const s = this.selection;
     this.hud.textContent =
       `${this.spaces.current} wall\n` +
-      (this.selected ? `cell (${this.selected.x}, ${this.selected.y})` : 'click a cell');
+      (s
+        ? `${rectLabel(s)} cells from (${s.x}, ${s.y})`
+        : 'select cells: click one, or drag with the select tool');
   }
 
-  /** Put the HTML from the HUD into the selected cell of the private wall. */
+  /** Put the HTML from the HUD into the selected cells of the private wall, as one card. */
   private putHtml(): void {
-    if (this.spaces.current !== 'private' || !this.selected) return;
+    if (this.spaces.current !== 'private' || !this.selection) return;
     const html = sanitizeHtml(this.htmlInput.value);
     if (!html.trim()) return; // nothing in it was allowed
-    this.privateCards = placeHtml(this.privateCards, this.selected.x, this.selected.y, html);
+    this.privateCards = placeHtml(this.privateCards, this.selection, html);
     savePrivateLayout(this.privateCards);
     this.rebuildIndex();
   }
 
-  /** Keep the "put HTML in a cell" controls in step with the selected cell and the wall shown. */
+  /** Keep the "put HTML in a selection" controls in step with the selection and the wall shown. */
   private updateHtmlBox(): void {
     const onPrivateWall = this.spaces.current === 'private';
-    document.getElementById('hud-target')!.textContent = this.selected
-      ? `cell (${this.selected.x}, ${this.selected.y})`
-      : 'no cell selected';
+    const s = this.selection;
+    document.getElementById('hud-target')!.textContent = s
+      ? `${rectLabel(s)} at (${s.x}, ${s.y})`
+      : 'nothing selected';
+    if (s) {
+      if (document.activeElement !== this.colsInput) this.colsInput.value = String(s.w);
+      if (document.activeElement !== this.rowsInput) this.rowsInput.value = String(s.h);
+    }
     this.putButton.disabled =
-      !onPrivateWall || !this.selected || this.htmlInput.value.trim() === '';
+      !onPrivateWall || !s || this.htmlInput.value.trim() === '';
+    this.putButton.textContent = s && (s.w > 1 || s.h > 1)
+      ? 'merge into one card'
+      : 'put in the selected cell';
     this.putButton.title = onPrivateWall ? '' : 'switch to your wall first';
   }
 
@@ -546,7 +662,9 @@ export class Wall {
 
     this.drawTint();
     this.drawGrid();
+    this.drawSelection();
     if (this.path === 'native') this.paintCards();
+    this.drawSelection(true);
     this.drawSwitchRing();
     if (this.fade > 0) {
       ctx.fillStyle = `rgba(13, 17, 23, ${this.fade})`;
@@ -590,6 +708,70 @@ export class Wall {
       ctx.lineTo(cam.vw, sy);
     }
     ctx.stroke();
+  }
+
+  /**
+   * The selected cells. Drawn twice: first a fill under the cards, then
+   * (with `frame`) the outline and the size, over them. Cells that a card
+   * covers are marked, because putting HTML there replaces that card.
+   */
+  private drawSelection(frame = false): void {
+    const s = this.selection;
+    if (!s) return;
+    const { ctx, cam } = this;
+    // The private wall reads warm, as in drawTint(); elsewhere the selection is only a clicked cell.
+    const warm = this.spaces.current === 'private';
+    const accent = warm ? '255, 190, 110' : '88, 166, 255';
+
+    if (!frame) {
+      ctx.fillStyle = `rgba(${accent}, 0.14)`;
+      for (let i = 0; i < s.w; i++) {
+        for (let j = 0; j < s.h; j++) {
+          const p = cam.worldToScreen((s.x + i) * CELL_W, (s.y + j) * CELL_H);
+          ctx.fillRect(p.x, p.y, CELL_W * cam.zoom, CELL_H * cam.zoom);
+        }
+      }
+      return;
+    }
+
+    const tl = cam.worldToScreen(s.x * CELL_W, s.y * CELL_H);
+    const w = s.w * CELL_W * cam.zoom;
+    const h = s.h * CELL_H * cam.zoom;
+
+    // Cells a card covers, so the user sees what a merge would replace.
+    if (warm) {
+      ctx.fillStyle = 'rgba(248, 81, 73, 0.22)';
+      for (const { card } of this.blocks) {
+        if (!touchesCard(s, card)) continue;
+        const p = cam.worldToScreen(card.cx * CELL_W, card.cy * CELL_H);
+        const x = Math.max(tl.x, p.x);
+        const y = Math.max(tl.y, p.y);
+        const right = Math.min(tl.x + w, p.x + card.wCells * CELL_W * cam.zoom);
+        const bottom = Math.min(tl.y + h, p.y + card.hCells * CELL_H * cam.zoom);
+        if (right > x && bottom > y) ctx.fillRect(x, y, right - x, bottom - y);
+      }
+    }
+
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = `rgba(${accent}, 0.9)`;
+    ctx.strokeRect(tl.x + 1, tl.y + 1, w - 2, h - 2);
+
+    // The size, in a small tag on the top-left corner.
+    const label = rectLabel(s);
+    ctx.font = '12px ui-monospace, monospace';
+    const tagW = ctx.measureText(label).width + 12;
+    const tagH = 20;
+    const tagX = tl.x;
+    // Inside the selection when there is no room for the tag above it.
+    const tagY = tl.y - tagH - 4 >= 0 ? tl.y - tagH - 4 : tl.y + 4;
+    ctx.fillStyle = warm ? '#3b2f0e' : '#0d2f52';
+    ctx.beginPath();
+    ctx.roundRect(tagX, tagY, tagW, tagH, 4);
+    ctx.fill();
+    ctx.fillStyle = '#e6edf3';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(label, tagX + 6, tagY + tagH / 2 + 1);
   }
 
   /** The cards that are at least partly on screen. */

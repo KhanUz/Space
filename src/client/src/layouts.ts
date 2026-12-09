@@ -33,6 +33,24 @@ export interface LayoutCard {
   shaders?: string;
 }
 
+/**
+ * The card kinds a user can add from the palette, with the data a new card
+ * of that kind starts with. The palette builds a wall live at the demo.
+ */
+export const CARD_PALETTE: Array<{
+  kind: LayoutCard['kind'];
+  name: string;
+  hint: string;
+  data: CardData;
+}> = [
+  { kind: 'note', name: 'note', hint: 'a short text', data: { title: 'Note', body: 'Write here' } },
+  { kind: 'news', name: 'news', hint: 'a story with a source', data: { source: 'Bingyan', title: 'News', body: 'What happened' } },
+  { kind: 'event', name: 'event', hint: 'a time and a place', data: { time: 'Fri 19:00', title: 'Event', place: 'Main hall' } },
+  { kind: 'comment', name: 'comment', hint: 'expires on its own', data: { author: 'you', expires: 'expires in 2h', body: 'Say something' } },
+  { kind: 'widget', name: 'widget', hint: 'a number or a list', data: { title: 'Widget', value: '0', lines: 'one\ntwo' } },
+  { kind: 'photo', name: 'photo', hint: 'a picture and a caption', data: { theme: 'night', caption: 'A photo' } },
+];
+
 // ---- Public layout (admin-defined, hardcoded rect for now) ----
 
 export function publicLayout(): LayoutCard[] {

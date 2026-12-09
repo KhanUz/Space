@@ -5,17 +5,38 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
     <title>Today Wall</title>
     <style>
+      /* Design tokens: every colour, radius and font in the app comes from
+         here, so the walls, the cards and the panels stay one product. */
+      :root {
+        --bg: #0d1117;
+        --surface: #161b22;
+        --surface-2: #1c2128;
+        --border: #21262d;
+        --border-strong: #30363d;
+        --text: #e6edf3;
+        --text-dim: #9198a1;
+        --text-faint: #6e7681;
+        --accent: #58a6ff;
+        --accent-warm: #e3b341;
+        --ok: #3fb950;
+        --danger: #f85149;
+        --radius: 8px;
+        --radius-sm: 4px;
+        --shadow: 0 8px 24px rgba(1, 4, 9, 0.6);
+        --font-mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+        --font-ui: system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+      }
       html, body {
         margin: 0;
         padding: 0;
         width: 100%;
         height: 100%;
         overflow: hidden;
-        background: #0d1117;
+        background: var(--bg);
         touch-action: none;
       }
-      /* The stage holds the canvas and the card layer, so pointer input
-         from both reaches the wall's handlers. */
+      /* The stage holds the canvas, so pointer input reaches the wall's
+         handlers. */
       #stage {
         position: fixed;
         inset: 0;
@@ -27,19 +48,25 @@
         height: 100%;
         display: block;
       }
+      /* Status pill: the wall shown, the zoom, the selection. It dims
+         after a few seconds without news (wall.ts toggles is-idle). */
       #hud {
         position: fixed;
         left: 12px;
         top: 12px;
         z-index: 10;
-        font: 12px/1.6 monospace;
-        color: #8b949e;
-        background: rgba(13, 17, 23, 0.75);
-        border: 1px solid #21262d;
-        border-radius: 8px;
-        padding: 8px 12px;
+        font: 12px/1.6 var(--font-ui);
+        color: var(--text-dim);
+        background: color-mix(in srgb, var(--bg) 78%, transparent);
+        border: 1px solid var(--border);
+        border-radius: 999px;
+        padding: 6px 14px;
         pointer-events: none;
         white-space: pre;
+        transition: opacity 0.7s ease;
+      }
+      #hud.is-idle {
+        opacity: 0.3;
       }
     </style>
   </head>

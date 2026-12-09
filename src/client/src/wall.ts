@@ -4,6 +4,7 @@ import { CELL_W, CELL_H, MAX_CARD_W, MAX_CARD_H } from '../../shared/coords';
 import { Spaces } from './spaces';
 import {
   publicLayout, loadPrivateLayout, savePrivateLayout, moveCard, resizeCard,
+  CARD_PALETTE,
   type LayoutCard,
 } from './layouts';
 import {
@@ -67,6 +68,9 @@ interface CardElement {
 const MAX_SPAN_X = MAX_CARD_W;
 const MAX_SPAN_Y = MAX_CARD_H;
 
+/** localStorage flag: the welcome overlay was dismissed. */
+const SEEN_KEY = 'todaywall.welcomed';
+
 /** Dark fade over the cut to another space, so the switch is not abrupt (ms). */
 const FADE_MS = 260;
 
@@ -105,6 +109,8 @@ export class Wall {
   private cardShaderInput!: HTMLTextAreaElement;
   private cardShaderButton!: HTMLButtonElement;
   private wallShaderInput!: HTMLTextAreaElement;
+  /** The status pill's idle timer. */
+  private idleTimer: number | undefined;
   private dirty = true;
   private fade = 0;
   private lastFrame = 0;
@@ -478,84 +484,100 @@ export class Wall {
   private buildHud(): void {
     const wrap = document.createElement('div');
     wrap.id = 'hud-panel';
-    wrap.style.cssText = [
-      'position: fixed', 'right: 12px', 'top: 12px', 'z-index: 11',
-      'font: 12px/1.7 ui-monospace, monospace', 'color: #8b949e',
-      // Opaque, so the cards under the panel do not show through its text.
-      'background: #0d1117', 'border: 1px solid #21262d',
-      'border-radius: 8px', 'padding: 10px 12px', 'box-sizing: border-box',
-      'width: 300px', 'max-height: calc(100vh - 24px)', 'overflow-y: auto',
-    ].join(';');
+
+    // A section of the panel with a heading that folds its body away.
+    const section = (title: string, body: string, open = true) => `
+      <section class="hud-sec${open ? ' is-open' : ''}">
+        <button type="button" class="hud-sec__head">${title}<span class="hud-sec__mark"></span></button>
+        <div class="hud-sec__body">${body}</div>
+      </section>`;
+
+    const slider = (id: string, label: string, min: number, max: number, step: number) => `
+      <label class="hud-field">${label} <span id="${id}-value"></span>
+        <input id="${id}" type="range" min="${min}" max="${max}" step="${step}">
+      </label>`;
 
     const box = 'display:block;width:100%;box-sizing:border-box;margin-top:4px;padding:4px;resize:vertical;font:12px/1.4 ui-monospace,monospace;color:#c9d1d9;background:#0d1117;border:1px solid #21262d;border-radius:4px';
     // A multi-line example as the placeholder of a text box.
     const shaderPlaceholder = (code: string) =>
       code.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/\n/g, '&#10;');
-    const slider = (id: string, label: string, min: number, max: number, step: number) => `
-      <label style="display:block;margin-top:4px">${label} <span id="${id}-value"></span>
-        <input id="${id}" type="range" min="${min}" max="${max}" step="${step}" style="width:100%">
-      </label>`;
+
+    // One button of the palette of card kinds.
+    const paletteButton = (p: (typeof CARD_PALETTE)[number]) =>
+      `<button type="button" class="hud-palette__item" data-kind="${p.kind}" title="${p.hint}">
+         <span class="hud-palette__chip hud-palette__chip--${p.kind}"></span>${p.name}
+       </button>`;
 
     wrap.innerHTML = `
-      <div>space: <b id="hud-space">public</b> · zoom <span id="hud-zoom"></span></div>
-      <div id="hud-exit" style="color:#6e7681"></div>
-      <div style="margin-top:6px;display:flex;gap:6px">
-        <button id="hud-public" style="flex:1">public</button>
-        <button id="hud-private" style="flex:1">my wall</button>
+      <div class="hud-brand">Today Wall<span>spatial walls for campus life</span></div>
+
+      ${section('wall', `
+      <div class="hud-seg">
+        <button id="hud-public">public</button>
+        <button id="hud-private">my wall</button>
       </div>
-      <div style="margin-top:8px;border-top:1px solid #21262d;padding-top:6px">
-        <b>switch thresholds</b>
-      </div>
+      <div id="hud-exit" class="hud-hint"></div>
+      <div class="hud-sub">switch thresholds</div>
       ${slider('hud-out', 'my wall → public at zoom ≤', 6, 70, 1)}
       ${slider('hud-in', 'public → my wall at zoom ≥', 130, 750, 1)}
-      <div style="margin-top:6px">confirm the switch:
-        <span style="display:inline-flex;gap:6px">
+      <div class="hud-field">confirm the switch:
+        <span class="hud-seg hud-seg--inline">
           <button id="hud-bounce">bounce</button>
           <button id="hud-hold">hold</button>
         </span>
       </div>
       <div id="hud-row-repeat">${slider('hud-repeat', 'hit the limit again within', 300, 4000, 100)}</div>
       <div id="hud-row-commit">${slider('hud-commit', 'keep zooming for', 80, 1000, 10)}</div>
-      <div id="hud-hint" style="margin-top:6px;color:#6e7681"></div>
-      <div style="margin-top:8px;border-top:1px solid #21262d;padding-top:6px">
-        <b>put HTML in a selection</b> <span id="hud-target" style="color:#6e7681"></span>
-        <div style="display:flex;align-items:center;gap:6px;margin-top:4px">
-          tool:
-          <button id="hud-move" style="flex:1" title="Drag to pan the wall or move a card">move</button>
-          <button id="hud-select" style="flex:1" title="Drag over cells to select them">select</button>
-        </div>
-        <div style="display:flex;align-items:center;gap:6px;margin-top:4px">
-          selection size (cells):
-          <input id="hud-cols" type="number" min="1" max="${MAX_CARD_W}" value="1" title="cells wide"
-            style="width:48px"> ×
-          <input id="hud-rows" type="number" min="1" max="${MAX_CARD_H}" value="1" title="cells tall"
-            style="width:48px">
-        </div>
-        <textarea id="hud-html" rows="4" spellcheck="false"
-          placeholder="&lt;h3&gt;Hello&lt;/h3&gt;&lt;p&gt;Your HTML&lt;/p&gt;" style="${box}"></textarea>
-        <button id="hud-put" style="margin-top:4px;width:100%">put in the selected cells</button>
-        <div style="color:#6e7681">on your wall only: with the select tool, drag over cells (up to ${MAX_CARD_W} × ${MAX_CARD_H}); the HTML becomes one card of that size</div>
+      <div id="hud-hint" class="hud-hint"></div>
+      `)}
+
+      ${section('add content', `
+      <div id="hud-target-wrap">selection: <span id="hud-target"></span></div>
+      <div class="hud-field">tool:
+        <span class="hud-seg hud-seg--inline">
+          <button id="hud-move" title="Drag to pan the wall or move a card">move</button>
+          <button id="hud-select" title="Drag over cells to select them">select</button>
+        </span>
       </div>
-      <div style="margin-top:8px;border-top:1px solid #21262d;padding-top:6px">
-        <b>shader on a card</b>
-        <textarea id="hud-card-shader" rows="7" spellcheck="false" placeholder="${shaderPlaceholder(CARD_SHADER_EXAMPLE)}"
-          style="${box}"></textarea>
-        <button id="hud-card-put" style="margin-top:4px;width:100%">apply to the card at the selection</button>
-        <div id="hud-card-note" style="color:#e3b341;white-space:pre-wrap"></div>
-        <div style="color:#6e7681">on your wall only. Write <code>vec4 effect(vec2 uv, vec4 color, float time)</code>; <code>pick(uv)</code> reads any point of the card. Several shaders in a row: separate them with a line of <code>---</code>.</div>
+      <div class="hud-field">selection size (cells):
+        <input id="hud-cols" type="number" min="1" max="${MAX_CARD_W}" value="1" title="cells wide"> ×
+        <input id="hud-rows" type="number" min="1" max="${MAX_CARD_H}" value="1" title="cells tall">
       </div>
-      <div style="margin-top:8px;border-top:1px solid #21262d;padding-top:6px">
-        <b>shader on the whole wall</b>
-        <textarea id="hud-wall-shader" rows="7" spellcheck="false" placeholder="${shaderPlaceholder(WALL_SHADER_EXAMPLE)}"
-          style="${box}"></textarea>
-        <div style="display:flex;gap:6px;margin-top:4px">
-          <button id="hud-wall-put" style="flex:1">apply to this wall</button>
-          <button id="hud-wall-clear">remove</button>
-        </div>
-        <div id="hud-wall-note" style="color:#e3b341;white-space:pre-wrap"></div>
-        <div style="color:#6e7681">runs over the grid and every card. One function; <code>pick(uv)</code> reads any point of the wall.</div>
-      </div>`;
+      <textarea id="hud-html" rows="4" spellcheck="false"
+        placeholder="&lt;h3&gt;Hello&lt;/h3&gt;&lt;p&gt;Your HTML&lt;/p&gt;" style="${box}"></textarea>
+      <button id="hud-put" class="hud-primary" style="margin-top:6px;width:100%">put in the selected cells</button>
+      <div class="hud-hint">add a card from the palette, or write HTML; on your wall only, up to ${MAX_CARD_W} × ${MAX_CARD_H} cells</div>
+      <div class="hud-palette">${CARD_PALETTE.map(paletteButton).join('')}</div>
+      `)}
+
+      ${section('effects', `
+      <div class="hud-sub">shader on a card</div>
+      <textarea id="hud-card-shader" rows="7" spellcheck="false" placeholder="${shaderPlaceholder(CARD_SHADER_EXAMPLE)}"
+        style="${box}"></textarea>
+      <div style="display:flex;gap:6px;margin-top:6px">
+        <button id="hud-card-example" type="button" class="hud-mini" title="Fill the box with the example">example</button>
+        <button id="hud-card-put" class="hud-primary" style="flex:1">apply to the card at the selection</button>
+      </div>
+      <div id="hud-card-note" class="hud-note"></div>
+      <div class="hud-hint">on your wall only. Write <code>vec4 effect(vec2 uv, vec4 color, float time)</code>; <code>pick(uv)</code> reads any point of the card. Several shaders in a row: separate them with a line of <code>---</code>.</div>
+      <div class="hud-sub">shader on the whole wall</div>
+      <textarea id="hud-wall-shader" rows="7" spellcheck="false" placeholder="${shaderPlaceholder(WALL_SHADER_EXAMPLE)}"
+        style="${box}"></textarea>
+      <div style="display:flex;gap:6px;margin-top:6px">
+        <button id="hud-wall-example" type="button" class="hud-mini" title="Fill the box with the example">example</button>
+        <button id="hud-wall-put" class="hud-primary" style="flex:1">apply to this wall</button>
+        <button id="hud-wall-clear">remove</button>
+      </div>
+      <div id="hud-wall-note" class="hud-note"></div>
+      <div class="hud-hint">runs over the grid and every card. One function; <code>pick(uv)</code> reads any point of the wall.</div>
+      `)}
+    `;
     document.body.appendChild(wrap);
+
+    // Folding sections open and shut.
+    for (const head of wrap.querySelectorAll('.hud-sec__head')) {
+      head.addEventListener('click', () => head.parentElement!.classList.toggle('is-open'));
+    }
 
     const $ = (id: string) => document.getElementById(id) as HTMLElement;
     const bind = (
@@ -605,6 +627,23 @@ export class Wall {
     $('hud-public').addEventListener('click', () => this.spaces.goTo('public'));
     $('hud-private').addEventListener('click', () => this.spaces.goTo('private'));
 
+    // The palette: one click adds a card of that kind at the selection.
+    for (const button of wrap.querySelectorAll<HTMLButtonElement>('.hud-palette__item')) {
+      button.addEventListener('click', () => {
+        this.addCardOfKind(button.dataset.kind as LayoutCard['kind']);
+      });
+    }
+
+    // Fill a shader box with its example.
+    $('hud-card-example').addEventListener('click', () => {
+      this.cardShaderInput.value = CARD_SHADER_EXAMPLE;
+      this.cardShaderInput.focus();
+    });
+    $('hud-wall-example').addEventListener('click', () => {
+      this.wallShaderInput.value = WALL_SHADER_EXAMPLE;
+      this.wallShaderInput.focus();
+    });
+
     this.htmlInput = $('hud-html') as HTMLTextAreaElement;
     this.putButton = $('hud-put') as HTMLButtonElement;
     this.putButton.addEventListener('click', () => this.putHtml());
@@ -634,7 +673,10 @@ export class Wall {
     const wallNote = $('hud-wall-note');
     const applyWall = (code: string | null) => {
       const result = this.setWallShader(code, true);
-      if (!('error' in result)) this.wallShaderInput.value = code ?? '';
+      if (!('error' in result)) {
+        this.wallShaderInput.value = code ?? '';
+        this.toast(code === null ? 'wall shader removed' : 'wall shader applied');
+      }
       wallNote.textContent = 'error' in result
         ? `not applied, the shader does not compile:\n${result.error}`
         : '';
@@ -646,16 +688,71 @@ export class Wall {
     this.setTool('move');
     this.updateHtmlBox();
     this.showReadout();
+    this.buildWelcome();
+  }
+
+  /**
+   * The first-run overlay: what this is and the three gestures. Shown
+   * once, until Start is pressed or Escape; the flag survives reloads.
+   */
+  private buildWelcome(): void {
+    let seen = false;
+    try { seen = localStorage.getItem(SEEN_KEY) === '1'; } catch { /* private mode */ }
+    if (seen) return;
+    const el = document.createElement('div');
+    el.id = 'welcome';
+    el.innerHTML = `
+      <div class="welcome__card">
+        <h1>Today Wall</h1>
+        <p>a spatial wall for campus life — news on the public wall, your own wall one zoom away</p>
+        <ul class="welcome__hints">
+          <li><span class="welcome__key">drag</span> pan the wall</li>
+          <li><span class="welcome__key">scroll</span> zoom in and out</li>
+          <li><span class="welcome__key">keep zooming</span> through the edge to switch walls</li>
+        </ul>
+        <button type="button" class="hud-primary welcome__start">start</button>
+      </div>`;
+    const close = () => {
+      el.classList.add('is-gone');
+      el.remove();
+      try { localStorage.setItem(SEEN_KEY, '1'); } catch { /* private mode */ }
+    };
+    el.querySelector('.welcome__start')!.addEventListener('click', close);
+    document.body.appendChild(el);
   }
 
   /** Text of the readout at the top left: the wall shown, and the cells selected last. */
   private showReadout(): void {
     const s = this.selection;
     this.hud.textContent =
-      `${this.spaces.current} wall\n` +
-      (s
-        ? `${rectLabel(s)} cells from (${s.x}, ${s.y})`
-        : 'select cells: click one, or drag with the select tool');
+      `${this.spaces.current} wall · zoom ${this.cam.zoom.toFixed(2)} · ` +
+      (s ? `${rectLabel(s)} from (${s.x}, ${s.y})` : 'nothing selected');
+    this.pokePill();
+  }
+
+  /** Wake the status pill and start its idle timer. */
+  private pokePill(): void {
+    this.hud.classList.remove('is-idle');
+    if (this.idleTimer !== undefined) clearTimeout(this.idleTimer);
+    this.idleTimer = setTimeout(() => this.hud.classList.add('is-idle'), 4000) as unknown as number;
+  }
+
+  /**
+   * A short message that floats at the top centre and fades: what a
+   * palette click, an apply or a save just did.
+   */
+  private toast(text: string): void {
+    let el = document.getElementById('toast');
+    if (!el) {
+      el = document.createElement('div');
+      el.id = 'toast';
+      document.body.appendChild(el);
+    }
+    el.textContent = text;
+    el.classList.remove('is-out');
+    // Restart the fade even when the same message shows twice.
+    void el.offsetWidth;
+    el.classList.add('is-out');
   }
 
   /** Put the HTML from the HUD into the selected cells of the private wall, as one card. */
@@ -666,6 +763,45 @@ export class Wall {
     this.privateCards = placeHtml(this.privateCards, this.selection, html);
     savePrivateLayout(this.privateCards);
     this.rebuildIndex();
+  }
+
+  /**
+   * Add a card of a palette kind at the selection (or at the first free
+   * cell right of the origin when nothing is selected), on the private
+   * wall only.
+   */
+  private addCardOfKind(kind: LayoutCard['kind']): void {
+    if (this.spaces.current !== 'private') return;
+    const preset = CARD_PALETTE.find((p) => p.kind === kind)!;
+    const taken = (x: number, y: number) =>
+      this.privateCards.some(
+        (c) => x >= c.cx && x < c.cx + c.wCells && y >= c.cy && y < c.cy + c.hCells,
+      );
+    // A new card sits at the selection's top-left cell, or on the first
+    // free spot scanning right from the origin, two cells down.
+    let spot = this.selection
+      ? { x: this.selection.x, y: this.selection.y }
+      : null;
+    if (spot && taken(spot.x, spot.y)) spot = null;
+    if (!spot) {
+      outer: for (let y = 0; y < 8; y++) {
+        for (let x = 0; x < 8; x++) {
+          if (!taken(x, y)) { spot = { x, y }; break outer; }
+        }
+      }
+    }
+    if (!spot) return; // the scan found no room; the user can select a cell
+    const card: LayoutCard = {
+      id: `p-${kind}-${Date.now().toString(36)}`,
+      kind, label: preset.name,
+      cx: spot.x, cy: spot.y, wCells: 1, hCells: 1,
+      data: { ...preset.data },
+    };
+    this.privateCards = [...this.privateCards, card];
+    savePrivateLayout(this.privateCards);
+    this.rebuildIndex();
+    this.setSelection(singleCell(card.cx, card.cy));
+    this.toast(`${preset.name} added at (${card.cx}, ${card.cy})`);
   }
 
   /** Give the shader in the box to the card at the selection of the private wall. */
@@ -690,9 +826,10 @@ export class Wall {
       c === card ? { ...c, shaders: code === '' ? undefined : code } : c);
     savePrivateLayout(this.privateCards);
     this.rebuildIndex();
-    note.textContent = code === ''
-      ? `removed from ${card.label}`
-      : `${parts.length} shader${parts.length > 1 ? 's' : ''} on ${card.label} (${card.wCells}x${card.hCells})`;
+    note.textContent = '';
+    this.toast(code === ''
+      ? `shader removed from ${card.label}`
+      : `${parts.length} shader${parts.length > 1 ? 's' : ''} on ${card.label}`);
   }
 
   /** The card that covers the top-left cell of the selection, if there is one. */
@@ -740,8 +877,6 @@ export class Wall {
       if (el && el.textContent !== text) el.textContent = text;
     };
     const s = this.spaces;
-    setText('hud-space', s.current);
-    setText('hud-zoom', this.cam.zoom.toFixed(2));
     const exit = s.exitZoom().toFixed(2);
     if (s.settings.confirm === 'bounce') {
       setText('hud-exit', s.current === 'private'
@@ -752,6 +887,8 @@ export class Wall {
         ? `switches to public below ${exit}`
         : `switches to my wall above ${exit}`);
     }
+    // The pill repeats the space and zoom while it is awake.
+    this.hud.textContent = `${s.current} wall · zoom ${this.cam.zoom.toFixed(2)} · ${this.selection ? rectLabel(this.selection) : 'no selection'}`;
   }
 
   // ---- loop ----
@@ -858,8 +995,12 @@ export class Wall {
     const tl = cam.screenToWorld(0, 0);
     const br = cam.screenToWorld(cam.vw, cam.vh);
 
+    // The lines fade out as a cell shrinks: below about 8 px they only
+    // add noise, and past 4 px they are gone.
+    const fade = Math.min(1, Math.max(0, (Math.min(CELL_W, CELL_H) * cam.zoom - 4) / 4));
+    if (fade <= 0) return;
     ctx.lineWidth = 1;
-    ctx.strokeStyle = 'rgba(139, 148, 158, 0.10)';
+    ctx.strokeStyle = `rgba(139, 148, 158, ${0.10 * fade})`;
     ctx.beginPath();
     // Corner numbers on screen, from the first one visible to the last.
     // Each line is placed from its own corner, so rounding never adds up.

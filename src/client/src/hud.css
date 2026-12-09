@@ -1,0 +1,324 @@
+/* The settings panel, the status pill, toasts and the welcome overlay.
+   Colours come from the tokens in index.html. */
+
+#hud-panel {
+  position: fixed;
+  right: 12px;
+  top: 12px;
+  z-index: 11;
+  width: 300px;
+  max-height: calc(100vh - 24px);
+  overflow-y: auto;
+  box-sizing: border-box;
+  padding: 12px 14px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  color: var(--text-dim);
+  font: 12px/1.6 var(--font-ui);
+}
+
+/* The wordmark at the top of the panel. */
+.hud-brand {
+  display: flex;
+  flex-direction: column;
+  margin-bottom: 8px;
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.hud-brand span {
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--text-faint);
+}
+
+/* ---- sections ---- */
+
+.hud-sec {
+  margin-top: 6px;
+  border-top: 1px solid var(--border);
+}
+
+.hud-sec__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  padding: 7px 0;
+  border: 0;
+  background: none;
+  color: var(--text);
+  font: 600 12px/1.4 var(--font-ui);
+  letter-spacing: 0.02em;
+  cursor: pointer;
+}
+
+.hud-sec__mark::after {
+  content: "▾";
+  color: var(--text-faint);
+}
+
+.hud-sec:not(.is-open) .hud-sec__mark::after {
+  content: "▸";
+}
+
+.hud-sec__body {
+  padding-bottom: 8px;
+}
+
+.hud-sec:not(.is-open) .hud-sec__body {
+  display: none;
+}
+
+/* ---- controls ---- */
+
+button {
+  padding: 4px 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  background: var(--surface-2);
+  color: var(--text);
+  font: 12px/1.4 var(--font-ui);
+  cursor: pointer;
+}
+
+button:hover {
+  border-color: var(--text-faint);
+}
+
+button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.hud-primary {
+  background: #1f6feb26;
+  border-color: #1f6feb66;
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.hud-primary:hover {
+  border-color: var(--accent);
+}
+
+.hud-mini {
+  padding: 4px 8px;
+  font-size: 11px;
+  color: var(--text-dim);
+}
+
+.hud-seg {
+  display: flex;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.hud-seg button {
+  flex: 1;
+}
+
+.hud-seg--inline {
+  display: inline-flex;
+  margin: 0;
+}
+
+.hud-seg--inline button {
+  flex: none;
+}
+
+.hud-field {
+  display: block;
+  margin-top: 6px;
+}
+
+.hud-field input[type="number"] {
+  width: 44px;
+  padding: 3px 5px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--text);
+  font: 12px/1.4 var(--font-mono);
+}
+
+.hud-field input[type="range"] {
+  width: 100%;
+  accent-color: var(--accent);
+}
+
+.hud-sub {
+  margin-top: 8px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-faint);
+}
+
+.hud-hint {
+  margin-top: 4px;
+  font-size: 11px;
+  color: var(--text-faint);
+}
+
+.hud-note {
+  margin-top: 4px;
+  padding: 6px 8px;
+  border-radius: var(--radius-sm);
+  background: rgba(227, 179, 65, 0.08);
+  color: var(--accent-warm);
+  font: 11px/1.4 var(--font-mono);
+  white-space: pre-wrap;
+}
+
+.hud-note:empty {
+  display: none;
+}
+
+code {
+  font-family: var(--font-mono);
+  color: var(--text-dim);
+}
+
+textarea {
+  accent-color: var(--accent);
+}
+
+/* ---- card palette ---- */
+
+.hud-palette {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.hud-palette__item {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 9px;
+  font-size: 12px;
+}
+
+.hud-palette__chip {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+  background: var(--border-strong);
+}
+
+.hud-palette__chip--note { background: var(--accent-warm); }
+.hud-palette__chip--news { background: var(--accent); }
+.hud-palette__chip--event { background: #bc8cff; }
+.hud-palette__chip--comment { background: #d29922; }
+.hud-palette__chip--widget { background: var(--ok); }
+.hud-palette__chip--photo { background: #79c0ff; }
+
+/* ---- toast ---- */
+
+#toast {
+  position: fixed;
+  left: 50%;
+  bottom: 26px;
+  z-index: 12;
+  transform: translateX(-50%);
+  padding: 7px 16px;
+  background: var(--surface-2);
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  box-shadow: var(--shadow);
+  color: var(--text);
+  font: 12px/1.4 var(--font-ui);
+  opacity: 0;
+  pointer-events: none;
+}
+
+#toast.is-out {
+  animation: toast-fade 2.6s ease forwards;
+}
+
+@keyframes toast-fade {
+  0% { opacity: 0; transform: translate(-50%, 6px); }
+  8% { opacity: 1; transform: translate(-50%, 0); }
+  75% { opacity: 1; }
+  100% { opacity: 0; }
+}
+
+/* ---- welcome overlay ---- */
+
+#welcome {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(1, 4, 9, 0.72);
+  backdrop-filter: blur(3px);
+}
+
+#welcome.is-gone {
+  display: none;
+}
+
+.welcome__card {
+  max-width: 460px;
+  padding: 28px 32px;
+  box-sizing: border-box;
+  background: var(--bg);
+  border: 1px solid var(--border-strong);
+  border-radius: 12px;
+  box-shadow: var(--shadow);
+  text-align: center;
+  color: var(--text-dim);
+  font: 13px/1.6 var(--font-ui);
+}
+
+.welcome__card h1 {
+  margin: 0 0 4px;
+  font-size: 24px;
+  letter-spacing: -0.01em;
+  color: var(--text);
+}
+
+.welcome__card p {
+  margin: 0 0 14px;
+}
+
+.welcome__hints {
+  margin: 0 0 18px;
+  padding: 0;
+  list-style: none;
+  text-align: left;
+}
+
+.welcome__hints li {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 5px 0;
+}
+
+.welcome__key {
+  flex: none;
+  padding: 1px 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  color: var(--text);
+  font: 11px/1.6 var(--font-mono);
+  white-space: nowrap;
+}
+
+.welcome__start {
+  width: 100%;
+  padding: 8px;
+  font-size: 13px;
+  font-weight: 600;
+}

@@ -1,4 +1,5 @@
 import './cards.css';
+import './hud.css';
 import { Wall } from './wall';
 
 const canvas = document.getElementById('wall') as HTMLCanvasElement;

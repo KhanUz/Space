@@ -261,7 +261,12 @@ export class Wall {
         : 'default';
     });
 
+    // Where the pointer went down. A press that then moved is a pan or
+    // a card drag, and must not also count as a click on a cell.
+    let downAt: { x: number; y: number } | null = null;
+
     stage.addEventListener('pointerdown', (e) => {
+      downAt = { x: e.clientX, y: e.clientY };
       // A press on a control inside a card is left to the control.
       if (this.spaces.current !== 'private' || e.button !== 0 || isControl(e.target)) return;
       const c = cellOf(e);
@@ -297,6 +302,9 @@ export class Wall {
     });
 
     stage.addEventListener('click', (e) => {
+      const moved = downAt && Math.hypot(e.clientX - downAt.x, e.clientY - downAt.y) > 4;
+      downAt = null;
+      if (moved) return;
       const c = cellOf(e);
       this.selected = { x: c.x, y: c.y };
       const card = blockAt(c)?.card;

@@ -518,19 +518,12 @@ export class Wall {
       this.rebuildIndex();
     });
 
-    // A left click that stayed in place opens the cell menu at the cell:
-    // what it offers follows what the click hit. A click inside the
-    // selection already on the wall keeps that selection — the menu works
-    // on it (add fills it whole); any other click selects the cell or the
-    // card under the pointer and opens the menu on that. The card under
-    // the pointer is what view and delete aim at.
-    stage.addEventListener('click', (e) => {
-      const moved = downAt && Math.hypot(e.clientX - downAt.x, e.clientY - downAt.y) > 4;
-      const button = downAt?.button;
-      downAt = null;
-      if (moved || button !== 0) return;
-      if (this.spaces.current !== 'private') return;
-      const c = cellOf(e);
+    // What a click at a cell opens the menu on: a click inside the
+    // selection already on the wall keeps that selection — the menu
+    // works on it (add fills it whole); any other click selects the
+    // cell or the card under the pointer and opens the menu on that.
+    // The card under the pointer is what view and delete aim at.
+    const menuTarget = (c: { x: number; y: number }): { rect: CellRect; block: Block | null } => {
       const block = blockAt(c);
       const sel = this.selection;
       const insideSel: boolean = !!sel &&
@@ -541,6 +534,37 @@ export class Wall {
         : block
           ? { x: block.card.cx, y: block.card.cy, w: block.card.wCells, h: block.card.hCells }
           : singleCell(c.x, c.y);
+      return { rect, block };
+    };
+
+    // A left click that stayed in place opens the cell menu at the cell.
+    stage.addEventListener('click', (e) => {
+      const moved = downAt && Math.hypot(e.clientX - downAt.x, e.clientY - downAt.y) > 4;
+      const button = downAt?.button;
+      downAt = null;
+      if (moved || button !== 0) return;
+      if (this.spaces.current !== 'private') return;
+      const c = cellOf(e);
+      const { rect, block } = menuTarget(c);
+      this.setSelection(rect);
+      this.openCellMenu(c, rect, block?.card ?? null, e.clientX, e.clientY);
+      this.updateHtmlBox();
+    });
+
+    // A right click opens the same menu at the pointer, and the
+    // browser's own menu is kept out of the canvas. A right click on a
+    // control inside a card keeps the native menu (a link is still a
+    // link), and one on the menu itself changes nothing. On the public
+    // wall, which is read-only, the native menu stays (copying text).
+    stage.addEventListener('contextmenu', (e) => {
+      if (this.menu && this.menu.contains(e.target as Node)) {
+        e.preventDefault();
+        return;
+      }
+      if (isControl(e.target) || this.spaces.current !== 'private') return;
+      e.preventDefault();
+      const c = cellOf(e);
+      const { rect, block } = menuTarget(c);
       this.setSelection(rect);
       this.openCellMenu(c, rect, block?.card ?? null, e.clientX, e.clientY);
       this.updateHtmlBox();

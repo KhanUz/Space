@@ -219,7 +219,36 @@ check('a left drag pans the wall and selects nothing',
   t === 'nothing selected' && (movedCam || before !== after),
   `${t} · cam ${JSON.stringify(cam0)} -> ${JSON.stringify(cam1)} · strip ${before === after ? 'unchanged' : 'changed'}`);
 
-// 15. The view tab renders the card fullscreen: a card is made, its menu
+// 15. A right click opens the same menu: on a card it offers view/delete.
+{
+  // A note card to aim at (the checks above deleted theirs).
+  const pR = await centre(-2, -2);
+  await mouse('mousePressed', pR.x, pR.y, 'right'); await mouse('mouseReleased', pR.x, pR.y, 'right');
+  await wait(250);
+  const onEmpty = await evaluate(`(() => {
+    const m = document.querySelector('.cell-menu');
+    return m ? { open: true, add: !!m.querySelector('.cell-menu__head'), view: !!m.querySelector('[data-act="view"]'), del: !!m.querySelector('[data-act="delete"]') } : { open: false };
+  })()`);
+  check('a right click on an empty cell offers add (no view/delete)',
+    onEmpty.open === true && onEmpty.add === true && !onEmpty.view && !onEmpty.del,
+    JSON.stringify(onEmpty));
+  await evaluate(`(() => { document.querySelector('.cell-menu__head')?.click(); return true; })()`);
+  await evaluate(`(() => { document.querySelector('.cell-menu__kind[data-kind="note"]')?.click(); return true; })()`);
+  await frames(8);
+  await mouse('mousePressed', pR.x, pR.y, 'right'); await mouse('mouseReleased', pR.x, pR.y, 'right');
+  await wait(250);
+  const menuOn = await evaluate(`(() => {
+    const m = document.querySelector('.cell-menu');
+    return m ? {
+      view: !!m.querySelector('[data-act="view"]'),
+      del: !!m.querySelector('[data-act="delete"]'),
+    } : null;
+  })()`);
+  check('a right click opens the menu with view and delete on the card',
+    onEmpty.add === true && !!menuOn && menuOn.view && menuOn.del, JSON.stringify({ onEmpty, menuOn }));
+}
+
+// 16. The view tab renders the card fullscreen: a card is made, its menu
 // opens, and the view URL is captured and then opened in this tab.
 const p15 = await centre(-3, -2);
 await mouse('mousePressed', p15.x, p15.y); await mouse('mouseReleased', p15.x, p15.y);

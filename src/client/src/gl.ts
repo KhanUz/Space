@@ -70,11 +70,22 @@ export class WallGL {
   private texSize = new WeakMap<WebGLTexture, string>();
   /** Where the uniforms of a program are, found once per program. */
   private uniforms = new WeakMap<WebGLProgram, Record<string, WebGLUniformLocation | null>>();
+  /** The attribute places of a program, found once per program. */
+  private attribs = new WeakMap<WebGLProgram, { aPos: number; aCorner: number }>();
+  /** One vertex array per program, made once: the quad, the two attributes. */
+  private vaos = new WeakMap<WebGLProgram, WebGLVertexArrayObject>();
   /** One quad for every pass; uRect places it (see pass). */
   private quad: WebGLBuffer;
 
   constructor(private canvas: HTMLCanvasElement) {
-    const gl = canvas.getContext('webgl2', { alpha: true, premultipliedAlpha: true });
+    const gl = canvas.getContext('webgl2', {
+      alpha: true,
+      premultipliedAlpha: true,
+      antialias: false,
+      depth: false,
+      stencil: false,
+      powerPreference: 'high-performance',
+    }) as WebGL2RenderingContext;
     if (!gl) throw new Error('WebGL 2 is unavailable, so the wall cannot be drawn');
     this.gl = gl;
     this.plain = compilePlain(gl);
@@ -86,6 +97,8 @@ export class WallGL {
     this.over = this.makeTarget(1, 1);
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
   }
 
   /** An empty texture for a card. Its content is put in by upload(). */
@@ -137,7 +150,7 @@ export class WallGL {
     gl.clear(gl.COLOR_BUFFER_BIT);
 
     if (frame.underChanged) this.putPicture(this.under, frame.under, vw, vh);
-    this.pass(this.plain, this.under.tex, vw, vh, 0, null, frame);
+    this.pass(this.plain, this.under.tex, vw, vh, 0, null, frame, 0, 1);
 
     // Cards, each through its shaders.
     for (const card of frame.cards) {
@@ -164,7 +177,7 @@ export class WallGL {
     }
 
     if (frame.overChanged) this.putPicture(this.over, frame.over, vw, vh);
-    this.pass(this.plain, this.over.tex, vw, vh, 0, null, frame, frame.fade);
+    this.pass(this.plain, this.over.tex, vw, vh, 0, null, frame, frame.fade, 1);
     if (frame.wall && base) {
       this.useTarget(null, vw, vh);
       gl.clearColor(0, 0, 0, 0);
@@ -177,7 +190,11 @@ export class WallGL {
 
   /**
    * Copy a 2D canvas into a texture of the same size. The copy is asked
-   * for with colours premultiplied, as every picture on the way is.
+   * for with colours premultiplied. Re-allocating texture storage on
+   * every frame is costly, so storage is only allocated again when the
+   * layer grows, and the copy itself is straight: the premultiply from
+   * the straight colours of a 2D canvas happens in the pass that draws
+   * the picture (see pass, uStraight).
    */
   private putPicture(target: Target, source: CanvasImageSource, w: number, h: number): void {
     const { gl } = this;
@@ -186,10 +203,12 @@ export class WallGL {
       Object.assign(target, this.makeTarget(w, h));
     }
     gl.bindTexture(gl.TEXTURE_2D, target.tex);
-    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
-    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, source as TexImageSource);
-    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+    const firstUpload = this.texSize.get(target.tex) !== `${w}x${h}`;
+    if (firstUpload) {
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+      this.texSize.set(target.tex, `${w}x${h}`);
+    }
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, source as TexImageSource);
   }
 
   /** The picture the wall is drawn into before its own shader runs. */
@@ -231,6 +250,7 @@ export class WallGL {
   private drop(target: Target): void {
     this.gl.deleteFramebuffer(target.fb);
     this.gl.deleteTexture(target.tex);
+    if (this.texSize.has(target.tex)) this.texSize.delete(target.tex);
   }
 
   /** Draw the next pass into a picture, or to the screen for null. */
@@ -254,6 +274,7 @@ export class WallGL {
     rect: number[] | null,
     frame: Frame,
     fade = 0,
+    straight = 0,
   ): void {
     const { gl, canvas } = this;
     // The quad is in clip space (-1..1). uRect says which part of the
@@ -269,20 +290,15 @@ export class WallGL {
     let u = this.uniforms.get(program);
     if (!u) {
       const at = (name: string) => gl.getUniformLocation(program, name);
-      u = { source: at('source'), time: at('time'), size: at('size'), uFade: at('uFade'), uFlip: at('uFlip'), uRect: at('uRect') };
+      u = { source: at('source'), time: at('time'), size: at('size'), uFade: at('uFade'), uFlip: at('uFlip'), uStraight: at('uStraight'), uRect: at('uRect') };
       this.uniforms.set(program, u);
     }
 
     gl.useProgram(program);
-    const stride = 16;
-    const aPos = gl.getAttribLocation(program, 'aPos');
-    const aCorner = gl.getAttribLocation(program, 'aCorner');
-    gl.bindBuffer(gl.ARRAY_BUFFER, this.quad);
-    gl.enableVertexAttribArray(aPos);
-    gl.vertexAttribPointer(aPos, 2, gl.FLOAT, false, stride, 0);
-    gl.enableVertexAttribArray(aCorner);
-    gl.vertexAttribPointer(aCorner, 2, gl.FLOAT, false, stride, 8);
-
+    // The quad and its two attributes come with the program's vertex
+    // array, made once; a pass only switches arrays, it does not
+    // re-point them.
+    gl.bindVertexArray(this.vaoOf(program));
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, tex);
     gl.uniform1i(u.source, 0);
@@ -290,8 +306,32 @@ export class WallGL {
     gl.uniform2f(u.size, texW, texH);
     gl.uniform1f(u.uFade, fade);
     gl.uniform1f(u.uFlip, flip);
+    gl.uniform1f(u.uStraight, straight);
     // Map the full quad onto the rectangle.
     gl.uniform4f(u.uRect, clip[0], clip[1], clip[2], clip[3]);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    gl.bindVertexArray(null);
+  }
+
+  /** The vertex array of a program: the quad with its two attributes, pointed once. */
+  private vaoOf(program: WebGLProgram): WebGLVertexArrayObject {
+    let vao = this.vaos.get(program);
+    if (vao) return vao;
+    const { gl } = this;
+    const at = this.attribs.get(program) ?? (() => {
+      const found = { aPos: gl.getAttribLocation(program, 'aPos'), aCorner: gl.getAttribLocation(program, 'aCorner') };
+      this.attribs.set(program, found);
+      return found;
+    })();
+    vao = gl.createVertexArray() as WebGLVertexArrayObject;
+    gl.bindVertexArray(vao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.quad);
+    gl.enableVertexAttribArray(at.aPos);
+    gl.vertexAttribPointer(at.aPos, 2, gl.FLOAT, false, 16, 0);
+    gl.enableVertexAttribArray(at.aCorner);
+    gl.vertexAttribPointer(at.aCorner, 2, gl.FLOAT, false, 16, 8);
+    gl.bindVertexArray(null);
+    this.vaos.set(program, vao);
+    return vao;
   }
 }

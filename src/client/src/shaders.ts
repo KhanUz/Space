@@ -229,8 +229,11 @@ void main() {
  * What surrounds the user's function. pick() reads a picture with its top
  * row at uv.y = 0. uFlip says how the texture stores that row: at t = 0
  * when the texture was copied from a 2D canvas or written by the browser,
- * at t = 1 when WebGL drew it. Colours go to the user straight (alpha not
- * premultiplied) and come back premultiplied, as every target expects.
+ * at t = 1 when WebGL drew it. uStraight says the picture's colours are
+ * still straight (a straight copy of a 2D canvas): one multiply puts them
+ * where every target expects them, premultiplied. Colours go to the user
+ * straight (alpha not premultiplied) and come back premultiplied, as
+ * every target expects.
  */
 const WRAP_START = `
 precision highp float;
@@ -239,9 +242,11 @@ uniform float time;
 uniform vec2 size;
 uniform float uFade;
 uniform float uFlip;
+uniform float uStraight;
 varying vec2 vUv;
 vec4 pick(vec2 uv) {
   vec4 c = texture2D(source, vec2(uv.x, mix(uv.y, 1.0 - uv.y, uFlip)));
+  c.rgb = mix(c.rgb, c.rgb * c.a, uStraight);
   return c.a > 0.0 ? vec4(c.rgb / c.a, c.a) : vec4(0.0);
 }
 `;

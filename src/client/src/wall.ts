@@ -130,6 +130,14 @@ export class Wall {
     this.dirty = true;
     this.layersDirty = true;
   }
+  /**
+   * A frame is due, but only because a card's picture arrived or a
+   * shader changed: the 2D layers did not change, so the next frame
+   * redraws neither of them and re-uploads neither of them.
+   */
+  private markFrameDirty(): void {
+    this.dirty = true;
+  }
   private fade = 0;
   private lastFrame = 0;
   private lastProgress = 0;
@@ -190,15 +198,6 @@ export class Wall {
     if (z > 2) return 3;
     if (z > 1) return 2;
     return 1;
-  }
-
-  /** Whether the zoom crossed a resolution step since the cards were laid out. */
-  private scaleChanged(): boolean {
-    const scale = this.pictureScale();
-    for (const e of this.elements.values()) {
-      if (e.scale !== scale) return true;
-    }
-    return false;
   }
 
   private rebuildIndex(): void {
@@ -263,8 +262,12 @@ export class Wall {
       }
       const code = card.shaders ?? '';
       if (code !== entry.shaderCode) {
+        const old = entry.programs;
         entry.shaderCode = code;
         entry.programs = this.compileShaders(code);
+        // The replaced programs are dropped, so a GPU feature is not held
+        // by programs that no card shows any more.
+        for (const p of old) this.gl.releaseProgram(p);
       }
     }
     for (const [id, entry] of this.elements) {
@@ -312,7 +315,7 @@ export class Wall {
     // A card with a new picture needs one more frame to show it. A paint
     // that changed nothing (the usual case while a shader animates) must
     // not ask for the 2D layers to be drawn and uploaded again.
-    if (uploaded) this.markDirty();
+    if (uploaded) this.markFrameDirty();
     if (waiting) this.canvas.requestPaint();
   }
 
@@ -979,13 +982,16 @@ export class Wall {
     }
 
     this.updateHudLive();
-    if (this.scaleChanged()) this.rebuildIndex();
+    if (this.pictureScale() !== this.lastScale) {
+      this.lastScale = this.pictureScale();
+      this.rebuildIndex();
+    }
     // A shader that animates needs a new frame all the time.
     if (this.wallProgram || this.anyCardShader()) this.dirty = true;
     if (this.dirty) {
       this.dirty = false;
-      this.markDrawnCards();
-      // The frame itself is drawn when the browser paints (canvas.onpaint).
+      // The frame itself is drawn when the browser paints (canvas.onpaint),
+      // which applies the drawn-switch and fills the clocks.
       this.canvas.requestPaint();
     }
     requestAnimationFrame(this.loop);
@@ -1001,13 +1007,8 @@ export class Wall {
     return this.shadedCount > 0;
   }
 
-  /** Count the cards on screen that have a shader; called when that can change. */
-  private countShaded(): void {
-    this.shadedCount = 0;
-    for (const e of this.elements.values()) {
-      if (e.drawn && e.programs.length > 0) this.shadedCount++;
-    }
-  }
+  /** The resolution step the cards were last laid out at. */
+  private lastScale = 0;
 
   /** The clock cards show the time; it changes once a minute. */
   private clockMinute = -1;
@@ -1031,10 +1032,16 @@ export class Wall {
 
   // ---- rendering ----
 
-  /** Draw one frame: the pictures under and over the cards, the cards through their shaders, and the shader of the wall. */
+  /**
+   * Draw one frame: the pictures under and over the cards, the cards
+   * through their shaders, and the shader of the wall. The visible set
+   * is walked once; the same list feeds the draws, the geometry updates
+   * and the drawn-switch below.
+   */
   private render(): void {
     const { ctx, octx, cam, under, over } = this;
-    this.markDrawnCards();
+    const visible = this.visibleCards();
+    this.applyDrawn(visible);
     // After the cards are known, so a clock that just appeared is filled
     // before its picture is taken.
     this.tickClock();
@@ -1056,7 +1063,7 @@ export class Wall {
     // left out until the next paint.
     const cards: CardDraw[] = [];
     const placed = new Set<CardElement>();
-    for (const c of this.visibleCards()) {
+    for (const c of visible) {
       if (!c.tex || c.stale) continue;
       const p = cam.worldToScreen(c.x, c.y);
       cards.push({
@@ -1232,18 +1239,24 @@ export class Wall {
    * Only the cards about to be drawn take clicks. Chrome
    * leaves a card's click area where it was last drawn, so a card that
    * has left the screen has to be switched off, or it would still take
-   * clicks where it used to be.
+   * clicks where it used to be. `visible` is the list the frame was
+   * built from, so nothing is walked again.
    */
-  private markDrawnCards(): void {
-    const visible = new Set(this.visibleCards());
+  private applyDrawn(visible: CardElement[]): void {
+    const drawnSet = new Set(visible);
+    let shaded = 0;
+    let freshClock = false;
     for (const entry of this.elements.values()) {
-      const drawn = visible.has(entry);
-      if (drawn === entry.drawn) continue;
-      if (drawn !== entry.drawn) this.clockMinute = -1; // new cards: fill their clocks
-      entry.el.classList.toggle('is-drawn', drawn);
-      entry.drawn = drawn;
+      const drawn = drawnSet.has(entry);
+      if (drawn !== entry.drawn) {
+        freshClock = true; // a new card is filled by its clock
+        entry.el.classList.toggle('is-drawn', drawn);
+        entry.drawn = drawn;
+      }
+      if (drawn && entry.programs.length > 0) shaded++;
     }
-    this.countShaded();
+    this.shadedCount = shaded;
+    if (freshClock) this.clockMinute = -1;
   }
 
   /** Ring that fills while the user keeps zooming towards a switch. */

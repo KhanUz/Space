@@ -137,6 +137,17 @@ export class WallGL {
     this.gl.deleteTexture(tex);
   }
 
+  /** Drop a shader program, for when a card or wall shader was replaced. */
+  releaseProgram(program: WebGLProgram): void {
+    this.gl.deleteProgram(program);
+    this.uniforms.delete(program);
+    const vao = this.vaos.get(program);
+    if (vao) {
+      this.gl.deleteVertexArray(vao);
+      this.vaos.delete(program);
+    }
+  }
+
   /** Draw one frame (see the top of the file). */
   render(frame: Frame): void {
     const { gl, canvas } = this;

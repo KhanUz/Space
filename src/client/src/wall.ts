@@ -186,6 +186,19 @@ export class Wall {
     this.attachPointer();
     this.buildHud();
 
+    // The atmosphere: a soft light that reads as depth over the flat
+    // grid. It is still, so it draws one frame with the under layer and
+    // costs nothing between (perf commit 3).
+    this.setCanvasEffect('atmosphere', 'under', (ctx, f) => {
+      const r = Math.max(f.vw, f.vh) * 0.75;
+      const g = ctx.createRadialGradient(f.vw / 2, f.vh / 2, 0, f.vw / 2, f.vh / 2, r);
+      const warm = this.spaces.current === 'private';
+      g.addColorStop(0, warm ? 'rgba(255, 190, 110, 0.05)' : 'rgba(88, 166, 255, 0.05)');
+      g.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, f.vw, f.vh);
+    });
+
     this.lastFrame = performance.now();
     this.loop = this.loop.bind(this);
     requestAnimationFrame(this.loop);
@@ -1186,7 +1199,13 @@ export class Wall {
     return {
       vw: cam.vw,
       vh: cam.vh,
-      cam: { x: cam.x, y: cam.y, zoom: cam.zoom },
+      cam: {
+        x: cam.x,
+        y: cam.y,
+        zoom: cam.zoom,
+        worldToScreen: (wx, wy) => cam.worldToScreen(wx, wy),
+        screenToWorld: (sx, sy) => cam.screenToWorld(sx, sy),
+      },
       time: (performance.now() - this.started) / 1000,
     };
   }
@@ -1252,17 +1271,35 @@ export class Wall {
     ctx.beginPath();
     // Corner numbers on screen, from the first one visible to the last.
     // Each line is placed from its own corner, so rounding never adds up.
+    const nodeXs: number[] = [];
+    const nodeYs: number[] = [];
     for (let i = Math.ceil(tl.x / CELL_W); i * CELL_W <= br.x; i++) {
       const sx = Math.round(cam.worldToScreen(i * CELL_W, 0).x) + 0.5;
+      nodeXs.push(sx);
       ctx.moveTo(sx, 0);
       ctx.lineTo(sx, cam.vh);
     }
     for (let j = Math.ceil(tl.y / CELL_H); j * CELL_H <= br.y; j++) {
       const sy = Math.round(cam.worldToScreen(0, j * CELL_H).y) + 0.5;
+      nodeYs.push(sy);
       ctx.moveTo(0, sy);
       ctx.lineTo(cam.vw, sy);
     }
     ctx.stroke();
+
+    // A dot on every crossing the lines make, so the grid reads as
+    // places, not paper. The dots go with the lines' fade, and are only
+    // cheap enough while there are few of them on screen.
+    const step = Math.max(CELL_W, CELL_H) * cam.zoom;
+    if (step > 26) {
+      ctx.fillStyle = `rgba(139, 148, 158, ${0.22 * fade})`;
+      const d = step > 80 ? 2 : 1.5;
+      for (const sx of nodeXs) {
+        for (const sy of nodeYs) {
+          ctx.fillRect(sx - d / 2, sy - d / 2, d, d);
+        }
+      }
+    }
   }
 
   /**

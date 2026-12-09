@@ -59,7 +59,7 @@ export interface HtmlEffect {
 
 export type EffectSpec = ShaderEffect | CanvasEffect | HtmlEffect;
 
-/** The picture of one frame an effect draws into. */
+/** The picture of one frame an effect draws with. */
 export interface EffectFrame {
   /** Viewport size, in CSS pixels (the canvas bitmap is 1:1 with them). */
   vw: number;
@@ -71,10 +71,13 @@ export interface EffectFrame {
     y: number;
     /** Screen (CSS px) per world unit. */
     zoom: number;
+    /** World -> screen (CSS px), to draw in wall coordinates. */
+    worldToScreen(wx: number, wy: number): { x: number; y: number };
+    /** Screen (CSS px) -> world, to read where a draw happened. */
+    screenToWorld(sx: number, sy: number): { x: number; y: number };
   };
   /** Time the wall has been shown, in seconds. */
   time: number;
-  /** Straight (not premultiplied) colour under/over the point, for shaders. */
 }
 
 /** The layer of draws an effect contributes to. */

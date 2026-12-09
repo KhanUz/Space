@@ -33,7 +33,14 @@ Open the address Vite prints, `http://localhost:5173` by default.
 npm run build      # type check, then the production build in dist/client
 npm run preview    # serve the build on http://localhost:4173
 npm run verify     # check the built app in headless Chrome
+npm run measure    # paints per second of the built app in headless Chrome
 ```
+
+`npm run measure` needs the preview server running as well. It applies
+a still shader and an animated one through the panel and reports the
+paints a second in each state; a wall that sleeps asks for no paints
+while only still shaders are on. The numbers come from headless Chrome
+with its software raster, so treat them as relative, not absolute.
 
 `npm run verify` needs the preview server running, and
 `google-chrome-stable` on the machine. It opens the built page and walks

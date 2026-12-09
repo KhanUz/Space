@@ -10,7 +10,8 @@
     "check": "tsc --noEmit",
     "verify": "node scripts/verify-build.mjs && node scripts/verify-select.mjs",
     "verify:build": "node scripts/verify-build.mjs",
-    "verify:select": "node scripts/verify-select.mjs"
+    "verify:select": "node scripts/verify-select.mjs",
+    "measure": "node scripts/measure.mjs"
   },
   "devDependencies": {
     "typescript": "^5.6.0",

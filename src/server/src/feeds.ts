@@ -39,6 +39,14 @@ export class Feeds {
     // News every 60 s, weather every 15 min (PLAN.md 3).
     this.timers.push(cron.schedule('* * * * *', () => void this.pollNews()));
     this.timers.push(cron.schedule('*/15 * * * *', () => void this.pollWeather()));
+    // Expiry sweep: mark and drop dead cards, then tell the rooms so
+    // viewers see them disappear together (PLAN 6.4 card:expired).
+    this.timers.push(cron.schedule('* * * * *', () => {
+      const ids = this.db.sweepExpired(new Date().toISOString());
+      if (ids.length > 0) {
+        try { getEmitter().cardsExpired(ids); } catch { /* live not started */ }
+      }
+    }));
     // First poll right away so the wall is not empty on boot.
     void this.pollNews();
     void this.pollWeather();

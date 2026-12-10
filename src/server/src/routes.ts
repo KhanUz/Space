@@ -7,6 +7,7 @@ import { Service, ServiceError, SESSION_COOKIE_NAME, type CardInput } from './se
 import type { Db } from './db.ts';
 import type { Feeds } from './feeds.ts';
 import { hashPin, verifyPin } from './pin.ts';
+import { takeToken, retryAfter } from './ratelimit.ts';
 import { registerUser, USERNAME_RE, PIN_RE } from './accounts.ts';
 import {
   SERVER_MAX_CARD_W, SERVER_MAX_CARD_H, MIN_EXPIRES_IN, MAX_EXPIRES_IN,
@@ -28,6 +29,28 @@ export function registerRoutes(app: FastifyInstance, deps: Deps): void {
   const fail = (reply: FastifyReply, e: unknown) => {
     if (e instanceof ServiceError) return reply.code(e.status).send({ error: e.message });
     throw e;
+  };
+
+  // Token buckets: writes are pricier than reads. Keys are per-IP.
+  const WRITES_PER_MIN = 60;
+  const AUTH_PER_MIN = 10;
+  const limitWrites = (req: FastifyRequest, reply: FastifyReply, done: () => void) => {
+    const ip = req.ip ?? 'unknown';
+    if (!takeToken(`w:${ip}`, WRITES_PER_MIN)) {
+      reply.header('Retry-After', String(retryAfter(`w:${ip}`, WRITES_PER_MIN)));
+      reply.code(429).send({ error: 'slow down a little' });
+      return;
+    }
+    done();
+  };
+  const limitAuth = (req: FastifyRequest, reply: FastifyReply, done: () => void) => {
+    const ip = req.ip ?? 'unknown';
+    if (!takeToken(`a:${ip}`, AUTH_PER_MIN)) {
+      reply.header('Retry-After', String(retryAfter(`a:${ip}`, AUTH_PER_MIN)));
+      reply.code(429).send({ error: 'too many tries, wait a bit' });
+      return;
+    }
+    done();
   };
 
   const viewerOf = (req: FastifyRequest): string | null => {
@@ -61,7 +84,7 @@ export function registerRoutes(app: FastifyInstance, deps: Deps): void {
 
   /* ----- auth ----- */
 
-  app.post('/api/auth/register', async (req, reply) => {
+  app.post('/api/auth/register', { preHandler: limitAuth }, async (req, reply) => {
     const parsed = z
       .object({
         username: z.string().regex(USERNAME_RE, '3-20 letters, digits or underscore'),
@@ -83,7 +106,7 @@ export function registerRoutes(app: FastifyInstance, deps: Deps): void {
     return { user: { id: user.id, username: user.username, displayName: user.displayName, home: user.home, gridId: user.gridId } };
   });
 
-  app.post('/api/auth/login', async (req, reply) => {
+  app.post('/api/auth/login', { preHandler: limitAuth }, async (req, reply) => {
     const parsed = z.object({ username: z.string(), pin: z.string() }).safeParse(req.body);
     if (!parsed.success) return reply.code(400).send(parsed.error.flatten());
     const user = db.userByUsername(parsed.data.username);
@@ -148,7 +171,7 @@ export function registerRoutes(app: FastifyInstance, deps: Deps): void {
     expiresInSeconds: z.number().int().min(MIN_EXPIRES_IN).max(MAX_EXPIRES_IN).optional(),
   });
 
-  app.post('/api/cards', async (req, reply) => {
+  app.post('/api/cards', { preHandler: limitWrites }, async (req, reply) => {
     const parsed = cardCreateParser.safeParse(req.body);
     if (!parsed.success) return reply.code(400).send(parsed.error.flatten());
     try {
@@ -169,7 +192,7 @@ export function registerRoutes(app: FastifyInstance, deps: Deps): void {
     html: z.string().max(MAX_HTML_BYTES).nullable().optional(),
   });
 
-  app.patch('/api/cards/:id', async (req, reply) => {
+  app.patch('/api/cards/:id', { preHandler: limitWrites }, async (req, reply) => {
     const parsed = cardPatchParser.safeParse(req.body);
     if (!parsed.success) return reply.code(400).send(parsed.error.flatten());
     try {
@@ -179,7 +202,7 @@ export function registerRoutes(app: FastifyInstance, deps: Deps): void {
     }
   });
 
-  app.delete('/api/cards/:id', async (req, reply) => {
+  app.delete('/api/cards/:id', { preHandler: limitWrites }, async (req, reply) => {
     try {
       service.deleteCard(viewerOf(req), String((req.params as { id: string }).id));
       return { ok: true };
@@ -188,7 +211,7 @@ export function registerRoutes(app: FastifyInstance, deps: Deps): void {
     }
   });
 
-  app.post('/api/cards/:id/reactions', async (req, reply) => {
+  app.post('/api/cards/:id/reactions', { preHandler: limitWrites }, async (req, reply) => {
     const parsed = z.object({ emoji: z.string().max(8) }).safeParse(req.body);
     if (!parsed.success) return reply.code(400).send(parsed.error.flatten());
     try {
@@ -198,7 +221,7 @@ export function registerRoutes(app: FastifyInstance, deps: Deps): void {
     }
   });
 
-  app.post('/api/reports', async (req, reply) => {
+  app.post('/api/reports', { preHandler: limitWrites }, async (req, reply) => {
     const parsed = z.object({ cardId: z.string(), reason: z.string().max(400) }).safeParse(req.body);
     if (!parsed.success) return reply.code(400).send(parsed.error.flatten());
     try {
@@ -210,7 +233,7 @@ export function registerRoutes(app: FastifyInstance, deps: Deps): void {
 
   /* ----- groups ----- */
 
-  app.post('/api/groups', async (req, reply) => {
+  app.post('/api/groups', { preHandler: limitWrites }, async (req, reply) => {
     const parsed = z.object({ name: z.string().min(1).max(40) }).safeParse(req.body);
     if (!parsed.success) return reply.code(400).send(parsed.error.flatten());
     try {
@@ -220,7 +243,7 @@ export function registerRoutes(app: FastifyInstance, deps: Deps): void {
     }
   });
 
-  app.post('/api/groups/:id/invite', async (req, reply) => {
+  app.post('/api/groups/:id/invite', { preHandler: limitWrites }, async (req, reply) => {
     try {
       return service.invite(viewerOf(req), String((req.params as { id: string }).id));
     } catch (e) {
@@ -228,7 +251,7 @@ export function registerRoutes(app: FastifyInstance, deps: Deps): void {
     }
   });
 
-  app.post('/api/invitations/accept', async (req, reply) => {
+  app.post('/api/invitations/accept', { preHandler: limitWrites }, async (req, reply) => {
     const parsed = z.object({ code: z.string().min(4).max(20) }).safeParse(req.body);
     if (!parsed.success) return reply.code(400).send(parsed.error.flatten());
     try {
@@ -242,7 +265,7 @@ export function registerRoutes(app: FastifyInstance, deps: Deps): void {
 
   app.get('/api/widgets', async (req) => service.widgetsOf(viewerOf(req)));
 
-  app.post('/api/widgets', async (req, reply) => {
+  app.post('/api/widgets', { preHandler: limitWrites }, async (req, reply) => {
     const parsed = z.object({
       kind: z.enum(['todo', 'class', 'mark']),
       payload: z.record(z.string(), z.unknown()),
@@ -258,7 +281,7 @@ export function registerRoutes(app: FastifyInstance, deps: Deps): void {
 
   /* ----- media ----- */
 
-  app.post('/api/upload', async (req, reply) => {
+  app.post('/api/upload', { preHandler: limitWrites }, async (req, reply) => {
     try {
       const uid = viewerOf(req);
       if (!uid) return reply.code(401).send({ error: 'sign in' });
@@ -294,7 +317,7 @@ export function registerRoutes(app: FastifyInstance, deps: Deps): void {
     return uid;
   };
 
-  app.post('/api/admin/cards/:id/hide', async (req, reply) => {
+  app.post('/api/admin/cards/:id/hide', { preHandler: limitWrites }, async (req, reply) => {
     if (adminGuard(req, reply) === null) return;
     try {
       return service.setHidden(String((req.params as { id: string }).id), true);
@@ -303,7 +326,7 @@ export function registerRoutes(app: FastifyInstance, deps: Deps): void {
     }
   });
 
-  app.post('/api/admin/cards/:id/unhide', async (req, reply) => {
+  app.post('/api/admin/cards/:id/unhide', { preHandler: limitWrites }, async (req, reply) => {
     if (adminGuard(req, reply) === null) return;
     try {
       return service.setHidden(String((req.params as { id: string }).id), false);

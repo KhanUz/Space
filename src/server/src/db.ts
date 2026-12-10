@@ -50,6 +50,7 @@ export interface Db {
   groupCreate(id: string, name: string, ownerId: string, code: string): void;
   groupByCode(code: string): { id: string; name: string; ownerId: string } | undefined;
   groupById(id: string): { id: string; name: string; ownerId: string } | undefined;
+  /** Join a group; joining twice is a no-op (role refreshed). */
   groupMemberAdd(groupId: string, userId: string, role: string): void;
   groupMembersOf(groupId: string): Array<{ userId: string; role: string }>;
   gridGroupCreate(id: string, groupId: string, originX: number, originY: number, w: number, h: number): void;
@@ -380,9 +381,10 @@ export function openDb(path: string): Db {
     },
 
     groupMemberAdd(groupId, userId, role) {
-      stmt(`INSERT INTO group_members (group_id, user_id, role) VALUES (?,?,?)`).run(
-        groupId, userId, role,
-      );
+      stmt(
+        `INSERT INTO group_members (group_id, user_id, role) VALUES (?,?,?)
+         ON CONFLICT(group_id, user_id) DO UPDATE SET role = excluded.role`,
+      ).run(groupId, userId, role);
     },
 
     groupMembersOf(groupId) {

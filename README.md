@@ -106,18 +106,26 @@ browser does not appear in another until accounts can own private walls
 
 ## How to use it
 
+Everything lives in one floating dock at the bottom centre of the window.
+Its popovers open above it; `Esc` or a click outside closes them.
+
 - **Move:** drag to pan, scroll to zoom.
-- **Switch walls:** keep zooming out of your wall, or into the public
-  wall. A ring shows how long to keep going.
-- **Select cells:** choose the select tool, then click a cell or drag
-  over several.
-- **Add a card:** pick one from the palette, or write HTML and put it
-  in the selected cells. One selection becomes one card, up to 10 × 5
-  cells.
-- **Shader on a card:** select a cell of the card, write a shader in the
-  effects section, and apply.
-- **Shader on the wall:** write one shader in the effects section and
-  apply it to the wall.
+- **Switch walls:** the `public` / `my wall` segment in the dock, or keep
+  zooming through the edge of either wall. A ring shows how long to keep
+  going. Every switch lands you centred at the wall's origin.
+- **Add a card:** open `add` (or press `A`) on your wall, pick one from
+  the palette, or type HTML and press `put in the selected cell`.
+  Middle-drag picks the cells first; one selection becomes one card, up
+  to 10 × 5 cells.
+- **Shader on a card:** select a cell of the card, open `code` (or press
+  `E`), write in the *card shader* tab and apply.
+- **Shader on the wall:** open `code`, write in the *whole wall* tab and
+  apply; `remove` takes it off again.
+- **Help:** the `help` item (or `H`) shows the welcome overlay again.
+
+Code is written in the code boxes: line-numbered editors where `Tab`
+indents with two spaces and `Ctrl/Cmd+Enter` applies what you wrote. The
+line under each box reports errors in red.
 
 A shader is one GLSL function:
 
@@ -132,7 +140,7 @@ vec4 effect(vec2 uv, vec4 color, float time) {
 `color` is the colour at that point and `time` is in seconds. `pick(uv)`
 reads any other point of the picture. Several shaders in a row are
 separated by a line holding only `---`; each one takes the output of the
-one before. The effects section has a menu of shaders to start from.
+one before. Both code boxes have a menu of shaders to start from.
 
 ## Repository layout
 

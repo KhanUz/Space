@@ -12,12 +12,15 @@ src/client/src/
   camera.ts      position and zoom, limits, animated moves
   spaces.ts      the public and the private space, and switching between them
   selection.ts   the selected cells and their rectangle
+  hud.ts         the dock: the pill, its popovers, the shortcuts
+  codebox.ts     the line-numbered code box every editor field uses
   spatial.ts     which cards are near a point or in view
   layouts.ts     the layout types, the public wall, the default private wall
   templates/     the HTML of each kind of card
   sanitize.ts    DOMPurify settings for custom HTML
   cards.css      card looks, widget looks
-  hud.css        the side panel, status pill, toasts, first-run overlay
+  hud.css        the dock and its popovers, code boxes, status pill,
+                 toasts, first-run overlay
 src/shared/coords.ts  cell size and the largest card, shared with the server later
 scripts/        checks that run the app in headless Chrome
 ```
@@ -184,7 +187,7 @@ user would, through clicks, keys and what the page shows. A build leaves
 out the test hook that the dev server has, so they read nothing from the
 app's state.
 
-- `verify-build.mjs`: the panel, the public wall, the first-run overlay,
+- `verify-build.mjs`: the dock, the public wall, the first-run overlay,
   a click on a card, the palette, shader presets and a reload.
 - `verify-select.mjs`: the select tool, a typed size and its limit, HTML
   put into a selection, and the card after a reload.

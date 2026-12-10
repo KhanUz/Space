@@ -13,8 +13,7 @@ export interface CodeBoxOptions {
   /** Visible lines before the box is grown; it can be resized taller. */
   rows?: number;
   /** The text shown in an empty box. */
-  placeholder?: string;
-  /** The id for the status line under the box, when one is wanted. */
+  placeholder?: string;  /** The id for the status line under the box, when one is wanted. */
   statusId?: string;
   /** The file-picker filter: extensions and MIME types. */
   accept?: string;
@@ -29,7 +28,8 @@ export interface CodeBox {
   input: HTMLTextAreaElement;
   /** The status line under the box. */
   status: HTMLElement;
-  /** Put text in the box as if the user had typed it (fires input). */
+  /** Programmatic write: silent on purpose (no input event), so a
+   *  listener that echoes through set() cannot loop with itself. */
   set(code: string): void;
   /** The line under the box: quiet words, or an error in red. */
   setStatus(text: string, kind?: 'quiet' | 'error'): void;
@@ -85,10 +85,11 @@ export function codebox(options: CodeBoxOptions): CodeBox {
 
   const box: CodeBox = {
     el, input, status,
+    /** Programmatic writes stay silent: no input event, so listeners
+     *  that echo through set() can never loop with itself. */
     set(code) {
       input.value = code;
       drawGutter();
-      input.dispatchEvent(new Event('input', { bubbles: true }));
     },
     setStatus(text, kind = 'quiet') {
       status.textContent = text;

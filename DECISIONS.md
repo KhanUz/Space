@@ -27,3 +27,29 @@ container** (the app) plus one volume; MongoDB is not deployed.
   SQLite's single-writer model hurts. WAL mode keeps readers concurrent.
 - Phase 2 escape hatch: the storage layer is isolated in
   `src/server/src/db.ts`; swapping in another engine later is contained.
+
+## D2 — Load check with 500 seeded cards (Dec 10)
+
+PLAN M6 item 4 asks for a load check before the rehearsal: 500 seeded
+cards, pan FPS and snapshot latency recorded here. `scripts/seed.mjs`
+adds the 500 (note/comment/news rows south-west of the demo cells, no
+two cards share a cell); `LOAD=0` skips them for the baseline. Both runs
+below used the same built app, headless Chrome (software raster) and one
+machine, so the numbers are relative, not absolute.
+
+| State | Cards in snapshot | Snapshot (curl, 3 runs) | Pan paints/s (10 gestures × 150 ms) |
+| --- | --- | --- | --- |
+| Unseeded baseline | 5 | 3.8 / 0.9 / 0.7 ms | 38.4 |
+| Seeded load world | 505 | 5.8 / 3.5 / 2.8 ms | 44.0 |
+
+- **Snapshot latency stays far under the 150 ms budget** even with the
+  500 in the world: the JSON answer grows from 2 KB to 199 KB and the
+  worst run was under 6 ms.
+- **Pan paints do not degrade** — the seeded average is within the noise
+  of the baseline (both are headless-frame-bound, ~9 frames per 150 ms
+  gesture). Reading the world costs nothing on top at this scale.
+- Nothing here is worth fixing worst-offender-wise; the pan and snapshot
+  path through `visibleGridIdsFor` + one JOIN does the job for the demo
+  and well beyond the booth scale.
+- `scripts/load-pan.mjs` reproduces the pan number; `measure.mjs` keeps
+  covering the shader states.

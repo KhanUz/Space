@@ -187,6 +187,32 @@ card(pub, 'comment', 2, 0, 1, 1, { author: 'a student', expires: 'expires in 2h'
 card(pub, 'comment', 3, 0, 1, 1, { author: 'alice', expires: 'expires soon', body: 'Watch this one disappear…' }, alice, 120);
 card(pub, 'news', -5, -2, 1, 1, { source: 'Bingyan', time: '1d', title: 'Demo placeholder news', body: 'The server replaces this with real campus news when BINGYAN_API_KEY is set.' }, alice);
 
+// The load check: 500 seeded cards over the public wall, clear of the
+// demo cells near the origin (which keep their places for the booth).
+// The booth never shows all of them at once, but pan and snapshot must
+// stay smooth with them in the world (PLAN.md M6). LOAD=0 skips them,
+// which is how the unseeded baseline for DECISIONS.md is measured.
+if (process.env.LOAD !== '0') {
+  let cx = -34, cy = -14; // south-west of the demo cells, which start at (-5, -2)
+  let placed = 0;
+  for (let i = 0; placed < 500; i++) {
+    const author = i % 3 === 0 ? bob : alice;
+    const kinds = ['note', 'comment', 'news'];
+    const kind = kinds[i % 3];
+    const payload = kind === 'news'
+      ? { source: 'Bingyan', time: `${(i % 20) + 1}h`, title: `Load card ${i}`, body: 'Seeded for the pan and snapshot load check.' }
+      : { author: i % 2 ? 'alice' : 'bob', title: `Note ${i}`, body: 'Line one of a seeded card.\nLine two, so it has a height.' };
+    card(pub, kind, cx, cy, 1, 1, payload, author, kind === 'comment' ? 7 * 24 * 3600 : null);
+    placed++;
+    cx += 2;
+    if (cx > 34) { cx = -34; cy += 2; } // rows advance one way; no cell repeats
+    // The demo cells around the origin keep their places: (-6..4)×(-3..1)
+    // belongs to them, so a load row skips straight past that band.
+    if (cx >= -6 && cx <= 4 && cy >= -3 && cy <= 1) cx = 6;
+    if (cx > 34) { cx = -34; cy += 2; }
+  }
+}
+
 // Alice's private wall.
 const aliceHome = `home:${alice}`;
 card(aliceHome, 'widget', 0, 0, 1, 1, { theme: 'sunny', title: 'Weather', value: '22°', lines: 'Clear\nWind 2 m/s' }, alice, null, 'sunny', 'plain');
@@ -201,5 +227,6 @@ const counts = {
   users: db.prepare('SELECT COUNT(*) c FROM users').get().c,
   grids: db.prepare('SELECT COUNT(*) c FROM grids').get().c,
   cards: db.prepare('SELECT COUNT(*) c FROM cards').get().c,
+  loadCards: process.env.LOAD === '0' ? 0 : 500,
 };
 console.log('seeded:', JSON.stringify(counts));

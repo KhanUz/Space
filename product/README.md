@@ -52,12 +52,12 @@ information in one place and in a form they can arrange themselves.
 | 2 | Cells: select one, drag over several, resize by typing | Done |
 | 3 | Custom HTML placed in a selection as one card, up to 10 × 5 cells | Done, on the private wall |
 | 4 | A shader on any card; several in a row; a shader over the whole wall | Done |
-| 5 | A public wall with news, events and comments | Layout and looks done; the content is demo data |
-| 6 | A private wall with weather, timetable, to-dos and marks | Weather, clock, next class, countdown and notes as demo content |
+| 5 | A public wall with news, events and comments | News from the Bingyan poller (demo mode without a key); comments not on the UI yet |
+| 6 | A private wall with weather, timetable, to-dos and marks | Weather + live timetable from the Bingyan feed; clock, countdown and notes |
 | 7 | Comments that expire | Not built |
-| 8 | Accounts; a wall belongs to its owner and only they see it | Not built |
-| 9 | Friend groups with a shared wall, invitations and live updates | Not built |
-| 10 | Weather and campus news from live sources | Not built |
+| 8 | Accounts; a wall belongs to its owner and only they see it | Done: register/login in the dock, home grids on the server |
+| 9 | Friend groups with a shared wall, invitations and live updates | Done: invite popover with code + QR, shared grid midway between homes |
+| 10 | Weather and campus news from live sources | Done: the server polls both; demo fixtures without a key |
 
 ### Should have
 

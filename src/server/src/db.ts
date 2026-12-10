@@ -40,7 +40,7 @@ export interface Db {
   /* Users and sessions. */
   userCreate(id: string, username: string, displayName?: string, pinHash?: string): void;
   userByUsername(username: string): { id: string; username: string; displayName: string; pinHash: string } | undefined;
-  userById(id: string): { id: string; username: string; displayName: string } | undefined;
+  userById(id: string): { id: string; username: string; displayName: string; isAdmin: boolean } | undefined;
   userSetAdmin(id: string, admin: boolean): void;
   sessionCreate(token: string, userId: string, expiresAt: string): void;
   sessionGet(token: string): { userId: string; expiresAt: string } | undefined;
@@ -413,10 +413,13 @@ export function openDb(path: string): Db {
     },
 
     userById(id) {
-      const r = stmt(`SELECT id, username, display_name FROM users WHERE id = ?`).get(id) as
+      const r = stmt(`SELECT id, username, display_name, is_admin FROM users WHERE id = ?`).get(id) as
         Row | undefined;
       if (!r) return undefined;
-      return { id: r.id as string, username: r.username as string, displayName: r.display_name as string };
+      return {
+        id: r.id as string, username: r.username as string,
+        displayName: r.display_name as string, isAdmin: Boolean(r.is_admin),
+      };
     },
 
     userSetAdmin(id, admin) {

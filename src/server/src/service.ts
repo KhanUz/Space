@@ -319,7 +319,7 @@ export class Service {
   isAdmin(viewer: string | null): boolean {
     if (!viewer) return false;
     const user = this.db.userById(viewer);
-    return Boolean(user && (user as { isAdmin?: boolean }).isAdmin);
+    return Boolean(user?.isAdmin);
   }
 }
 

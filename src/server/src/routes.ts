@@ -80,7 +80,11 @@ export function registerRoutes(app: FastifyInstance, deps: Deps): void {
 
   /* ----- health ----- */
 
-  app.get('/api/health', async () => ({ ok: true, serverTime: new Date().toISOString() }));
+  app.get('/api/health', async () => ({
+    ok: true,
+    serverTime: new Date().toISOString(),
+    news: deps.feeds.newsKeySet ? 'live' : 'demo',
+  }));
 
   /* ----- auth ----- */
 
@@ -317,7 +321,7 @@ export function registerRoutes(app: FastifyInstance, deps: Deps): void {
     return uid;
   };
 
-  app.post('/api/admin/cards/:id/hide', { preHandler: limitWrites }, async (req, reply) => {
+  app.post('/api/admin/cards/:id/hide', async (req, reply) => {
     if (adminGuard(req, reply) === null) return;
     try {
       return service.setHidden(String((req.params as { id: string }).id), true);
@@ -326,7 +330,7 @@ export function registerRoutes(app: FastifyInstance, deps: Deps): void {
     }
   });
 
-  app.post('/api/admin/cards/:id/unhide', { preHandler: limitWrites }, async (req, reply) => {
+  app.post('/api/admin/cards/:id/unhide', async (req, reply) => {
     if (adminGuard(req, reply) === null) return;
     try {
       return service.setHidden(String((req.params as { id: string }).id), false);

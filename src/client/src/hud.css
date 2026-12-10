@@ -552,6 +552,18 @@ button:disabled {
   padding: 5px 0;
 }
 
+/* The Chinese echo after each hint: quieter, same line. */
+.welcome__zh {
+  color: var(--text-faint);
+}
+
+/* The Chinese standfirst under the English one. */
+.welcome__card p .welcome__zh {
+  display: inline-block;
+  margin-top: 4px;
+  font-size: 13px;
+}
+
 .welcome__key {
   flex: none;
   min-width: 76px;

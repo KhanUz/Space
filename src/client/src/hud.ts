@@ -524,13 +524,15 @@ export function welcomeOverlay(): { el: HTMLElement; start: HTMLElement } {
     <div class="welcome__card">
       <h1>Today Wall</h1>
       <p>a spatial wall for campus life — news on the public wall,
-        your own wall one zoom away</p>
+        your own wall one zoom away<br />
+        <span class="welcome__zh">一面属于校园的空间墙 — 公共墙上是校园动态，
+          离你最近的墙就在一屏之外</span></p>
       <ul class="welcome__hints">
-        <li><span class="welcome__key">drag</span> pan the wall</li>
-        <li><span class="welcome__key">scroll</span> zoom in and out</li>
-        <li><span class="welcome__key">middle-drag</span> pick the cells to fill</li>
-        <li><span class="welcome__key">left-click</span> a cell for add · view · delete</li>
-        <li><span class="welcome__key">keep zooming</span> through the edge to switch walls</li>
+        <li><span class="welcome__key">drag</span> pan the wall <span class="welcome__zh">拖动平移</span></li>
+        <li><span class="welcome__key">scroll</span> zoom in and out <span class="welcome__zh">滚轮缩放</span></li>
+        <li><span class="welcome__key">middle-drag</span> pick the cells to fill <span class="welcome__zh">中键框选</span></li>
+        <li><span class="welcome__key">left-click</span> a cell for add · view · delete <span class="welcome__zh">点击格子添加 · 查看 · 删除</span></li>
+        <li><span class="welcome__key">keep zooming</span> through the edge to switch walls <span class="welcome__zh">一直缩放穿过边界即可切换墙面</span></li>
       </ul>
       <button type="button" class="hud-primary welcome__start">start</button>
     </div>`;

@@ -119,7 +119,7 @@ export function registerRoutes(app: FastifyInstance, deps: Deps): void {
       db.userSetAdmin(user.id, true);
     }
     setSession(reply, user.id);
-    return { user: { id: user.id, username: user.username, displayName: user.displayName, home: user.home, gridId: user.gridId } };
+    return { user: { id: user.id, username: user.username, displayName: user.displayName, home: user.home, gridId: user.gridId, isAdmin: db.userById(user.id)?.isAdmin } };
   });
 
   app.post('/api/auth/login', { preHandler: limitAuth }, async (req, reply) => {
@@ -138,6 +138,7 @@ export function registerRoutes(app: FastifyInstance, deps: Deps): void {
         displayName: user.displayName,
         gridId: grid?.id,
         home: grid ? { x: grid.originX, y: grid.originY } : undefined,
+        isAdmin: db.userById(user.id)?.isAdmin,
       },
     };
   });
@@ -159,7 +160,15 @@ export function registerRoutes(app: FastifyInstance, deps: Deps): void {
   app.get('/api/me', async (req) => {
     const uid = viewerOf(req);
     const user = uid ? db.userById(uid) : undefined;
-    return { user: user ?? null };
+    if (!user) return { user: null };
+    const grid = db.gridsAll().find((g) => g.kind === 'home' && g.ownerId === user.id);
+    return {
+      user: {
+        ...user,
+        gridId: grid?.id,
+        home: grid ? { x: grid.originX, y: grid.originY } : undefined,
+      },
+    };
   });
 
   app.get('/api/snapshot', async (req) => {

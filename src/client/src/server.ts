@@ -6,9 +6,17 @@
 import { io, type Socket } from 'socket.io-client';
 import type { CardRecord, GridRecord } from '../../shared/cards.ts';
 
+/** One open report as the admin panel lists it. */
+export interface AdminReport {
+  id: string;
+  cardId: string;
+  reason: string;
+  createdAt: string;
+  card?: { kind?: string; title?: string; body?: string; hidden?: boolean };
+}
+
 /** The timetable feed the wall renders into the classes widget. */
-export interface SchedulePayload {
-  ok: boolean;
+export interface SchedulePayload {  ok: boolean;
   date: string;
   weekday?: number;
   week?: number;
@@ -22,7 +30,13 @@ export interface SchedulePayload {
 
 export interface ServerState {
   connected: boolean;
-  user: { id: string; username: string; displayName: string; gridId?: string } | null;
+  user: {
+    id: string;
+    username: string;
+    displayName: string;
+    gridId?: string;
+    isAdmin?: boolean;
+  } | null;
   /** Feeds for the status pill: what the server last served. */
   news: Array<Record<string, string>>;
 }
@@ -151,6 +165,60 @@ export class ServerLink {
     }
   }
 
+  /* ----- accounts: register, login, logout ----- */
+
+  /** Create an account and start its session. Error text on refusal. */
+  async register(args: {
+    username: string;
+    pin: string;
+    displayName: string;
+  }): Promise<{ user: ServerState['user'] } | { error: string }> {
+    return this.post('/api/auth/register', args);
+  }
+
+  /** Sign in with username + PIN. Error text on refusal. */
+  async login(args: { username: string; pin: string }): Promise<{ user: ServerState['user'] } | { error: string }> {
+    return this.post('/api/auth/login', args);
+  }
+
+  /** Drop the session cookie; the wall returns to anonymous. */
+  async logout(): Promise<void> {
+    try {
+      await fetch('/api/auth/logout', { method: 'POST' });
+    } catch { /* away: the cookie dies with the session anyway */ }
+    this.state.user = null;
+    this.tell();
+  }
+
+  /** POST JSON and shape the answer as user-or-error. */
+  private async post(path: string, body: unknown): Promise<{ user: ServerState['user'] } | { error: string }> {
+    try {
+      const res = await fetch(path, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      const data = (await res.json().catch(() => ({}))) as
+        | { user?: ServerState['user'] }
+        | { error?: string }
+        | Record<string, unknown>;
+      if (!res.ok) {
+        const flat = data as { error?: string; fieldErrors?: Record<string, string[]>; message?: string };
+        const first = flat.fieldErrors
+          ? Object.values(flat.fieldErrors).flat()[0]
+          : undefined;
+        return { error: flat.error ?? first ?? flat.message ?? `failed (${res.status})` };
+      }
+      const user = (data as { user?: ServerState['user'] }).user;
+      if (!user) return { error: 'no user in the answer' };
+      this.state.user = user;
+      this.tell();
+      return { user };
+    } catch {
+      return { error: 'the server is not reachable' };
+    }
+  }
+
   /** {ok, news: 'live' | 'demo'} from the server's health route. */
   async health(): Promise<{ news?: 'live' | 'demo' }> {
     try {
@@ -210,6 +278,30 @@ export class ServerLink {
   async deleteCard(id: string): Promise<boolean> {
     try {
       const res = await fetch(`/api/cards/${id}`, { method: 'DELETE' });
+      return res.ok;
+    } catch {
+      return false;
+    }
+  }
+
+  /* ----- admin: open reports, hide, unhide ----- */
+
+  /** The open reports with their cards; [] when refused or away. */
+  async openReports(): Promise<AdminReport[]> {
+    try {
+      const res = await fetch('/api/admin/reports');
+      if (!res.ok) return [];
+      const data = (await res.json()) as { reports?: AdminReport[] };
+      return Array.isArray(data.reports) ? data.reports : [];
+    } catch {
+      return [];
+    }
+  }
+
+  /** Hide or restore a reported card; false when refused. */
+  async setHidden(cardId: string, hidden: boolean): Promise<boolean> {
+    try {
+      const res = await fetch(`/api/admin/cards/${cardId}/${hidden ? 'hide' : 'unhide'}`, { method: 'POST' });
       return res.ok;
     } catch {
       return false;

@@ -227,6 +227,13 @@ export class Wall {
 
   // ---- data ----
 
+  /** The dock's account button mirrors the session state. */
+  private syncAccount(): void {
+    const user = this.server.state.user;
+    this.dock.showAccount(user?.displayName ?? null);
+    this.dock.showAdmin(user?.isAdmin === true);
+  }
+
   /**
    * Reach the server once at boot: hydrate the public wall from the
    * snapshot, join the public room and apply live card events as they
@@ -243,6 +250,7 @@ export class Wall {
       this.server.joinPublic();
       // The feed pill: what the server announced about the news source.
       void this.server.health().then((h) => this.dock.showFeed(h.news ?? 'demo'));
+      this.syncAccount();
       const snap = await this.server.snapshot();
       if (snap && snap.cards.length > 0) {
         this.publicCards = snap.cards.map(cardRecordToLayout);
@@ -1086,7 +1094,24 @@ export class Wall {
     spaceButtons.public.addEventListener('click', () => this.spaces.goTo('public'));
     spaceButtons.private.addEventListener('click', () => this.spaces.goTo('private'));
 
-    this.dock = new Dock(spaceButtons, () => this.showWelcome(), () => this.updateHtmlBox());
+    this.dock = new Dock(spaceButtons, () => this.showWelcome(), () => this.updateHtmlBox(), {
+      register: async (username, pin, displayName) => {
+        const res = await this.server.register({ username, pin, displayName });
+        this.syncAccount();
+        return 'error' in res ? res.error : null;
+      },
+      login: async (username, pin) => {
+        const res = await this.server.login({ username, pin });
+        this.syncAccount();
+        return 'error' in res ? res.error : null;
+      },
+      logout: () => {
+        void this.server.logout().then(() => this.syncAccount());
+      },
+    }, {
+      openReports: () => this.server.openReports(),
+      setHidden: (cardId, hidden) => this.server.setHidden(cardId, hidden),
+    });
     this.dock.mount({
       'hud-target': document.getElementById('hud-target')!,
       'hud-cols': this.colsInput,

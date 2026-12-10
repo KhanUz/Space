@@ -64,7 +64,6 @@
   color: var(--text-dim);
   font: inherit;
 }
-
 .dock-feed.is-demo::before {
   content: '● ';
   color: var(--warn, #d9a038);
@@ -78,6 +77,52 @@
 .dock-feed:hover {
   background: var(--surface-2);
   color: var(--text);
+}
+
+/* ---- account popover ---- */
+
+.account {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 220px;
+}
+
+.account__display {
+  /* Only register needs the display name; sign-in leaves it alone. */
+  color: var(--text-faint);
+}
+
+.account input {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text);
+  padding: 5px 9px;
+  font: inherit;
+  min-width: 130px;
+}
+
+.account input:focus {
+  outline: none;
+  border-color: var(--border-strong);
+}
+
+.account__note {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--text-faint);
+  max-width: 240px;
+}
+
+.account__note.is-error {
+  color: var(--danger, #c96d5e);
+}
+
+.account__signed {
+  color: var(--text);
+  font-weight: 600;
 }
 
 .dock__item:hover {

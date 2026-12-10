@@ -59,7 +59,10 @@ export interface Db {
   widgetCreate(id: string, userId: string, kind: string, payload: unknown, dueAt?: string): void;
   widgetsOf(userId: string): Array<{ id: string; kind: string; payload: unknown; dueAt?: string; done: boolean }>;
   reportCreate(id: string, cardId: string, reporterId: string, reason: string): void;
-  reportsOpen(): Array<{ id: string; cardId: string; reason: string; createdAt: string }>;
+  reportsOpen(): Array<{
+    id: string; cardId: string; reason: string; createdAt: string;
+    card?: { kind?: string; title?: string; body?: string; hidden?: boolean };
+  }>;
   feedGet(source: string): { payload: unknown; fetchedAt: string } | undefined;
   feedSet(source: string, payload: unknown): void;
   imageCreate(id: string, ownerId: string, mime: string, w: number, h: number, bytes: Buffer): void;
@@ -482,14 +485,26 @@ export function openDb(path: string): Db {
 
     reportsOpen() {
       const rows = stmt(
-        `SELECT id, card_id, reason, created_at FROM reports WHERE status = 'open' ORDER BY created_at DESC`,
+        `SELECT r.id, r.card_id, r.reason, r.created_at, c.kind, c.payload, c.hidden
+         FROM reports r LEFT JOIN cards c ON c.id = r.card_id
+         WHERE r.status = 'open' ORDER BY r.created_at DESC`,
       ).all() as unknown as Row[];
-      return rows.map((r) => ({
-        id: r.id as string,
-        cardId: r.card_id as string,
-        reason: r.reason as string,
-        createdAt: r.created_at as string,
-      }));
+      return rows.map((r) => {
+        let payload: Record<string, string> = {};
+        try { payload = JSON.parse((r.payload as string) ?? '{}') as Record<string, string>; } catch { /* gone */ }
+        return {
+          id: r.id as string,
+          cardId: r.card_id as string,
+          reason: r.reason as string,
+          createdAt: r.created_at as string,
+          card: {
+            kind: (r.kind as string) ?? undefined,
+            title: payload.title,
+            body: payload.body,
+            hidden: r.hidden === 1,
+          },
+        };
+      });
     },
 
     feedGet(source) {

@@ -2,7 +2,10 @@
 
 Execution plan for AI agents building Today Wall. Read together with `idea.md` (product spec). If the two disagree, `idea.md` wins on product questions and this file wins on process questions.
 
-**Revision 2 (Dec 8).** Changes from rev 1: MongoDB replaces SQLite; HTML-in-Canvas (Chrome 157+) is the primary card renderer with a DOM-overlay fallback; cells support selection and merging into larger cards; user-supplied API integrations added; M0 is already done; this is not a one-shot project — Phase 2 continues after the hackathon.
+**Revision 3 (Dec 10).** Changes from rev 2: SQLite replaces MongoDB
+again — `node:sqlite` in one container, one volume; the reasoning lives
+in `DECISIONS.md` (D1). Read "MongoDB", `MONGODB_URI` and "mongo:7" as
+SQLite / `DATA_DIR` / no second container.
 
 ## 0. Mission and context
 

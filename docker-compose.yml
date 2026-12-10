@@ -1,0 +1,19 @@
+# Today Wall: one app container. The database is SQLite in the volume,
+# so nothing else runs (DECISIONS D1).
+services:
+  app:
+    build: .
+    ports:
+      - "${PORT:-3000}:3000"
+    environment:
+      # Campus news from the Bingyan Open Platform; the wall runs without it.
+      BINGYAN_API_KEY: ${BINGYAN_API_KEY:-}
+      # The seeded account that may hide reported cards.
+      ADMIN_USERNAME: ${ADMIN_USERNAME:-alice}
+      LOG_LEVEL: info
+    volumes:
+      - todaywall-data:/data
+    restart: unless-stopped
+
+volumes:
+  todaywall-data:

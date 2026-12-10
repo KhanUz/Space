@@ -57,34 +57,52 @@ node scripts/verify-select.mjs
 
 ## Deploy
 
-The build is a folder of static files, so any static host works.
+### On a server, with the backend (the demo setup)
 
-```bash
-npm run build
-```
-
-Upload `dist/client` to the host. There is nothing to configure on the
-server: no environment variables, no database.
-
-On a machine with Node.js, the same preview server can serve it:
+The whole app is one Node process plus one data volume; SQLite lives in
+that volume, so nothing else runs.
 
 ```bash
 npm install
-npm run build
-npx vite preview --host --port 4173
+npm run build                       # client in dist/client
+docker compose up -d --build        # one container, volume for the data
+docker compose exec app node scripts/seed.mjs    # optional demo data
+curl http://IP:3000/api/health      # -> {"ok":true, ...}
 ```
 
-Put a reverse proxy such as nginx or Caddy in front of it for HTTPS.
-Vite's preview server is meant for checking a build; for a site that
-stays up, serve the folder from nginx or a static host.
+`.env` (see `.env.example`) holds the optional values:
+
+| Variable | Meaning |
+| --- | --- |
+| `BINGYAN_API_KEY` | campus news from the Bingyan Open Platform; the wall runs fine without it |
+| `ADMIN_USERNAME` | the account that may hide reported cards |
+| `PORT` | host port for the app (default 3000) |
+
+The demo speaks plain HTTP on `http://IP:PORT`; put a reverse proxy such
+as nginx or Caddy in front for HTTPS if a domain exists. Everything the
+server keeps — the database file and uploaded photos — is in the
+`todaywall-data` volume, so `docker compose down` does not lose it. Data
+leaves with `docker compose down -v`.
+
+### Client only (no backend)
+
+The build is a folder of static files, so any static host also works; the
+wall then keeps everything in the browser's local storage.
+
+```bash
+npm run build
+```
+
+Upload `dist/client` to the host. Nothing to configure there: no
+environment variables, no database.
 
 ### Where the data lives
 
-For now everything is kept in the browser's local storage: your wall,
-its layout, its shaders and the settings. Nothing is sent to a server,
-and a wall made in one browser does not appear in another. The backend
-that stores walls on a server and syncs them live is the next step; see
-`src/README.md`.
+With the backend running, the public wall and its cards live on the
+server (SQLite) and reach every viewer live over a socket. Your private
+wall still lives in the browser's local storage, and a wall made in one
+browser does not appear in another until accounts can own private walls
+(the next step; see `src/README.md`).
 
 ## How to use it
 

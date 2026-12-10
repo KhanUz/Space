@@ -193,15 +193,76 @@ Both take `PREVIEW_URL` to say which page to open.
 
 ## Not built yet
 
-- **The server:** Fastify, Socket.IO, MongoDB and Zod in one process. It
-  will own the world, decide what each viewer may see, and sync changes
-  live.
-- **Accounts and sharing.** Walls are not private yet: the "private"
-  wall is only a separate space in one browser.
-- **A server-side check of custom HTML.** Only the browser cleans it now.
-- **Friend groups and team spaces.**
-- **Weather and campus news from real sources, with settings for your own
-  API keys.**
+- **Accounts on the client.** The server has them (register/login with a
+  PIN); the wall does not ask for them yet and posts anonymously, so the
+  private wall is still only a separate space in one browser.
+- **Per-user Bingyan keys for the timetable** (`/v1/schedule/days`);
+  the current key is the server's own.
+- **Friend group invite UI** (the server endpoints exist).
+
+## The server
+
+One TypeScript process (`src/server`): Fastify serves the REST surface
+and the built client, Socket.IO pushes live changes, SQLite keeps them.
+Everything runs behind one port (`PORT`, 3000 default).
+
+```
+src/server/src/
+  index.ts        boot: db, migrate, static, socket.io, feeds
+  db.ts           SQLite through node:sqlite; every table and query
+  migrate.ts      idempotent: creates the public grid
+  accounts.ts     one register path: user + home grid on a spiral spot
+  pin.ts          scrypt PIN hashing
+  permissions.ts  the single source of permission truth (6.5)
+  service.ts      all writes: cards, groups, widgets, reports, images
+  routes.ts       the REST adapters (validation with Zod)
+  live.ts         Socket.IO rooms, permission-filtered events
+  feeds.ts        pollers: Bingyan news, Open-Meteo weather
+  sanitize.ts     server-side DOMPurify for custom HTML (6.6)
+```
+
+### Storage (SQLite, DECISIONS D1)
+
+MongoDB was planned first and replaced: the data model is joins all the
+way down, expiry needs a push event a TTL index cannot give, and one
+database file an agent can inspect beats a daemon for this scale. Tables
+in `db.ts`: `users, sessions, grids, grid_access, groups, group_members,
+cards, widget_items, reports, feeds, images, kv`. Cards carry their slot
+values as a JSON payload; `expires_at` is filtered at read time and
+swept every tick, because the client needs `card:expired` to animate the
+card away.
+
+### Permissions
+
+`visibleGridIdsFor(viewer)` returns every grid the viewer may read, with
+the role: public readable by all (writing needs an account), home owned
+by its user (sharable through `grid_access`), group for its members.
+Every route, socket emission and image request goes through it — the
+two-account leak test in `scripts/verify-m1.mjs` proves a private card
+reaches neither another user's socket nor their snapshot.
+
+### Live protocol
+
+Sockets join `grid:<id>` rooms with `join {gridIds}`; the server filters
+every join and every emission by permission, so a private card never
+travels to a socket that may not read it. Events: `card:created`,
+`card:updated`, `card:deleted`, `card:expired`, `feed:updated`,
+`grid:created`. Anonymous sockets may join only the public room.
+
+### Feeds
+
+The server is the only caller of third-party APIs. Bingyan hot posts
+poll every 60 s (scope `hot:public:read`, 30/min upstream limit,
+`Retry-After` honoured on 429/503, last good payload kept and served);
+weather comes from Open-Meteo every 15 min without a key. A missing
+`BINGYAN_API_KEY` degrades to the demo layout with a placeholder card.
+
+### Checks
+
+```bash
+node --test src/server/src/__tests__/permissions.test.ts   # permissions, no daemon
+node scripts/verify-m1.mjs       # two-user live sync + privacy (server running)
+```
 
 ## Known limits
 

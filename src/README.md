@@ -94,7 +94,7 @@ vec4 effect(vec2 uv, vec4 color, float time)
 ```
 
 - `uv` runs from (0, 0) to (1, 1) across the picture, top-left first.
-- `color` is the colour of the picture at that point.
+- `color` is the colour at that point.
 - `time` is in seconds since the app started.
 - `pick(vec2)` reads the picture at another point, clamped to its edge.
 
@@ -105,6 +105,16 @@ is refused, and the compiler's message is shown.
 
 Shaders on a card are stored with the card, under `shaders`. The wall
 shader is stored for each space under `todaywall.shader.<space>`.
+
+### A card in a view tab
+
+`view` in the cell menu opens one card fullscreen in a new tab with the
+card itself (and its shaders) in the URL, so a reload finds it and the
+address can be shared. A card without shaders is plain DOM there. A card
+with shaders keeps the wall's pipeline: it stays a drawable child of the
+canvas, `WallGL` takes its picture and the card's shader passes draw it
+onto a centred quad of the tab — the same `render()` the wall uses, with
+the quad taking the place of the card's usual rectangle.
 
 ## Effects
 

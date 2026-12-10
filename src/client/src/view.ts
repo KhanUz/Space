@@ -84,8 +84,9 @@ if (!card) {
   let shaded = splitShaders(card.shaders).length > 0 &&
     'onpaint' in HTMLCanvasElement.prototype &&
     'texElementSubImage2D' in WebGL2RenderingContext.prototype;
-  // Some browsers refuse a second WebGL context or have none at all:
-  // the card is then shown plain, as the capability check does.
+  // Some browsers refuse a WebGL context or have none at all: the card
+  // is then shown plain, and the canvas goes the way the plain path
+  // expects.
   let gl: WallGL | null = null;
   if (shaded) {
     try {
@@ -94,6 +95,7 @@ if (!card) {
       shaded = false;
     }
   }
+  if (!gl) canvas.remove();
   if (shaded) canvas.setAttribute('layoutsubtree', '');
 
   const w = card.wCells * CELL_W;
@@ -113,8 +115,10 @@ if (!card) {
   if (gl) {
     // The shaded card is Chrome's drawable: it lives in the canvas and
     // is never placed by the page — the picture taken at SNAP times its
-    // cell size is what the shader passes draw.
+    // cell size is what the shader passes draw. The classes give the
+    // card the same clickability a drawn card has on the wall.
     el.setAttribute('drawable', '');
+    el.classList.add('is-drawn');
     el.style.width = `${w * SNAP}px`;
     el.style.height = `${h * SNAP}px`;
     el.style.setProperty('--scale', String(SNAP));
@@ -122,6 +126,7 @@ if (!card) {
   } else {
     stage.appendChild(el);
   }
+  if (gl) stage.classList.add('hic-native');
 
   // The clock a card of that kind shows is filled here too, as the wall
   // does each minute (wall.ts tickClock).
@@ -146,6 +151,18 @@ if (!card) {
     let vx = 0, vy = 0, vw = 0, vh = 0;
     let layersChanged = true; // the under/over pictures are empty, uploaded once
 
+    // The card is drawn by WebGL; `place` points Chrome at the quad the
+    // card was drawn on, so links and hit-testing reach it.
+    const place = () => {
+      try {
+        canvas.updateElementGeometry(el, {
+          canvasTransform: new DOMMatrix().translate(vx, vy).scale(
+            vw / (w * SNAP), vh / (h * SNAP),
+          ),
+        });
+      } catch { /* fine without it: the card is still drawn */ }
+    };
+
     const fit = () => {
       // Bitmap 1:1 with CSS pixels (the cards wrap at the wrong width
       // otherwise, the same rule the wall's resize follows).
@@ -167,17 +184,6 @@ if (!card) {
       vy = Math.round((dh - vh) / 2);
       place();
       canvas.requestPaint();
-    };
-    // The card is drawn by WebGL; updateElementGeometry points Chrome at
-    // the quad it was drawn on, so links and hit-testing reach it.
-    const place = () => {
-      try {
-        canvas.updateElementGeometry(el, {
-          canvasTransform: new DOMMatrix().translate(vx, vy).scale(
-            vw / (w * SNAP), vh / (h * SNAP),
-          ),
-        });
-      } catch { /* fine without it: the card is still drawn */ }
     };
     fit();
     window.addEventListener('resize', fit);
@@ -220,6 +226,9 @@ if (!card) {
       };
       requestAnimationFrame(loop);
     }
+    // The first paint also asks for itself until the picture is in: the
+    // element has no picture in a texture until Chrome has painted it.
+    requestPaintSoon();
 
     // Each frame the browser paints the card children into the canvas's
     // picture, and onpaint takes it and draws the passes over it.
@@ -245,19 +254,6 @@ if (!card) {
       // paint to show it, as the wall's uploadCards does.
       if (uploaded) requestPaintSoon();
     };
-    // The card is drawn by WebGL; updateElementGeometry points Chrome at
-    // the quad it was drawn on, so links and hit-testing reach it.
-    const place = () => {
-      try {
-        canvas.updateElementGeometry(el, {
-          canvasTransform: new DOMMatrix().translate(vx, vy).scale(
-            vw / (w * SNAP), vh / (h * SNAP),
-          ),
-        });
-      } catch { /* fine without it: the card is still drawn */ }
-    };
-    place();
-    requestPaintSoon();
   } else {
     // ---- the plain path: DOM, scaled with zoom so text stays sharp ----
     const fit = () => {

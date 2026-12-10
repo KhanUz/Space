@@ -124,6 +124,9 @@ Its popovers open above it; `Esc` or a click outside closes them.
   the palette, or type HTML and press `put in the selected cell`.
   Middle-drag picks the cells first; one selection becomes one card, up
   to 10 × 5 cells.
+- **View a card:** `view` in a cell's menu opens it fullscreen in a new
+  tab; the card goes in the address, so the tab can be reloaded and
+  shared. A card with shaders keeps them there.
 - **Shader on a card:** select a cell of the card, open `code` (or press
   `E`), write in the *card shader* tab and apply.
 - **Shader on the wall:** open `code`, write in the *whole wall* tab and

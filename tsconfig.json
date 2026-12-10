@@ -10,7 +10,9 @@
     "isolatedModules": true,
     "forceConsistentCasingInFileNames": true,
     "noUnusedLocals": true,
-    "noUnusedParameters": true
+    "noUnusedParameters": true,
+    "types": ["node"],
+    "allowImportingTsExtensions": true
   },
-  "include": ["src/client/src", "src/shared", "vite.config.ts"]
+  "include": ["src/client/src", "src/shared", "src/server/src", "vite.config.ts"]
 }

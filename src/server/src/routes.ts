@@ -1,0 +1,329 @@
+// REST: thin HTTP adapters over the Service layer. Status codes and body
+// parsing live here; permissions and writes live in service.ts.
+
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+import { z } from 'zod';
+import { Service, ServiceError, SESSION_COOKIE_NAME, type CardInput } from './service.ts';
+import type { Db } from './db.ts';
+import type { Feeds } from './feeds.ts';
+import { hashPin, verifyPin } from './pin.ts';
+import { registerUser, USERNAME_RE, PIN_RE } from './accounts.ts';
+import {
+  SERVER_MAX_CARD_W, SERVER_MAX_CARD_H, MIN_EXPIRES_IN, MAX_EXPIRES_IN,
+  MAX_HTML_BYTES,
+} from '../../shared/cards.ts';
+
+const SESSION_TTL_MS = 30 * 86400_000;
+
+export interface Deps {
+  db: Db;
+  feeds: Feeds;
+  service: Service;
+  adminUsername?: string;
+}
+
+export function registerRoutes(app: FastifyInstance, deps: Deps): void {
+  const { db, service } = deps;
+
+  const fail = (reply: FastifyReply, e: unknown) => {
+    if (e instanceof ServiceError) return reply.code(e.status).send({ error: e.message });
+    throw e;
+  };
+
+  const viewerOf = (req: FastifyRequest): string | null => {
+    const header = req.headers.authorization;
+    const bearer = header?.startsWith('Bearer ') ? header.slice(7) : undefined;
+    const cookie = (req.headers.cookie ?? '')
+      .split(';')
+      .map((c) => c.trim())
+      .find((c) => c.startsWith(`${SESSION_COOKIE_NAME}=`))
+      ?.slice(SESSION_COOKIE_NAME.length + 1);
+    const token = bearer ?? cookie;
+    if (!token) return null;
+    const session = db.sessionGet(token);
+    if (!session || new Date(session.expiresAt).getTime() <= Date.now()) return null;
+    return session.userId;
+  };
+
+  const setSession = (reply: FastifyReply, userId: string) => {
+    const token = randomToken();
+    db.sessionCreate(token, userId, new Date(Date.now() + SESSION_TTL_MS).toISOString());
+    reply.header(
+      'Set-Cookie',
+      `${SESSION_COOKIE_NAME}=${token}; HttpOnly; Path=/; SameSite=Lax; Max-Age=${SESSION_TTL_MS / 1000}`,
+    );
+    return token;
+  };
+
+  /* ----- health ----- */
+
+  app.get('/api/health', async () => ({ ok: true, serverTime: new Date().toISOString() }));
+
+  /* ----- auth ----- */
+
+  app.post('/api/auth/register', async (req, reply) => {
+    const parsed = z
+      .object({
+        username: z.string().regex(USERNAME_RE, '3-20 letters, digits or underscore'),
+        pin: z.string().regex(PIN_RE, '4-8 digits'),
+        displayName: z.string().min(1).max(40),
+      })
+      .safeParse(req.body);
+    if (!parsed.success) return reply.code(400).send(parsed.error.flatten());
+    if (db.userByUsername(parsed.data.username)) return reply.code(409).send({ error: 'username taken' });
+    const user = registerUser(db, {
+      username: parsed.data.username,
+      pin: parsed.data.pin,
+      displayName: parsed.data.displayName,
+    }, { pinHash: hashPin(parsed.data.pin) });
+    if (deps.adminUsername && parsed.data.username === deps.adminUsername) {
+      db.userSetAdmin(user.id, true);
+    }
+    setSession(reply, user.id);
+    return { user: { id: user.id, username: user.username, displayName: user.displayName, home: user.home, gridId: user.gridId } };
+  });
+
+  app.post('/api/auth/login', async (req, reply) => {
+    const parsed = z.object({ username: z.string(), pin: z.string() }).safeParse(req.body);
+    if (!parsed.success) return reply.code(400).send(parsed.error.flatten());
+    const user = db.userByUsername(parsed.data.username);
+    if (!user || !verifyPin(parsed.data.pin, user.pinHash)) {
+      return reply.code(401).send({ error: 'wrong username or pin' });
+    }
+    setSession(reply, user.id);
+    const grid = db.gridsAll().find((g) => g.kind === 'home' && g.ownerId === user.id);
+    return {
+      user: {
+        id: user.id,
+        username: user.username,
+        displayName: user.displayName,
+        gridId: grid?.id,
+        home: grid ? { x: grid.originX, y: grid.originY } : undefined,
+      },
+    };
+  });
+
+  app.post('/api/auth/logout', async (req) => {
+    const header = req.headers.authorization;
+    const bearer = header?.startsWith('Bearer ') ? header.slice(7) : undefined;
+    const cookie = (req.headers.cookie ?? '')
+      .split(';')
+      .map((c) => c.trim())
+      .find((c) => c.startsWith(`${SESSION_COOKIE_NAME}=`))
+      ?.slice(SESSION_COOKIE_NAME.length + 1);
+    if (bearer ?? cookie) db.sessionDelete((bearer ?? cookie)!);
+    return { ok: true };
+  });
+
+  /* ----- me / snapshot ----- */
+
+  app.get('/api/me', async (req) => {
+    const uid = viewerOf(req);
+    const user = uid ? db.userById(uid) : undefined;
+    return { user: user ?? null };
+  });
+
+  app.get('/api/snapshot', async (req) => {
+    return service.snapshot(viewerOf(req));
+  });
+
+  /* ----- feeds (cache only, never blocking on upstream) ----- */
+
+  app.get('/api/feeds/news', async () => feedOrEmpty(service.feeds.cached('bingyan.news')));
+  app.get('/api/feeds/weather', async () => feedOrEmpty(service.feeds.cached('weather')));
+
+  /* ----- cards ----- */
+
+  const cardCreateParser = z.object({
+    gridId: z.string().optional(),
+    cx: z.number().int(),
+    cy: z.number().int(),
+    wCells: z.number().int().min(1).max(SERVER_MAX_CARD_W),
+    hCells: z.number().int().min(1).max(SERVER_MAX_CARD_H),
+    kind: z.enum(['news', 'event', 'comment', 'note', 'photo', 'widget']),
+    theme: z.string().max(20).optional(),
+    look: z.string().max(20).optional(),
+    payload: z.record(z.string(), z.string().max(2000)).default({}),
+    html: z.string().max(MAX_HTML_BYTES).optional(),
+    expiresInSeconds: z.number().int().min(MIN_EXPIRES_IN).max(MAX_EXPIRES_IN).optional(),
+  });
+
+  app.post('/api/cards', async (req, reply) => {
+    const parsed = cardCreateParser.safeParse(req.body);
+    if (!parsed.success) return reply.code(400).send(parsed.error.flatten());
+    try {
+      return { card: service.createCard(viewerOf(req), parsed.data as CardInput) };
+    } catch (e) {
+      return fail(reply, e);
+    }
+  });
+
+  const cardPatchParser = z.object({
+    cx: z.number().int().optional(),
+    cy: z.number().int().optional(),
+    wCells: z.number().int().min(1).max(SERVER_MAX_CARD_W).optional(),
+    hCells: z.number().int().min(1).max(SERVER_MAX_CARD_H).optional(),
+    theme: z.string().max(20).optional(),
+    look: z.string().max(20).optional(),
+    payload: z.record(z.string(), z.string().max(2000)).optional(),
+    html: z.string().max(MAX_HTML_BYTES).nullable().optional(),
+  });
+
+  app.patch('/api/cards/:id', async (req, reply) => {
+    const parsed = cardPatchParser.safeParse(req.body);
+    if (!parsed.success) return reply.code(400).send(parsed.error.flatten());
+    try {
+      return { card: service.patchCard(viewerOf(req), String((req.params as { id: string }).id), parsed.data) };
+    } catch (e) {
+      return fail(reply, e);
+    }
+  });
+
+  app.delete('/api/cards/:id', async (req, reply) => {
+    try {
+      service.deleteCard(viewerOf(req), String((req.params as { id: string }).id));
+      return { ok: true };
+    } catch (e) {
+      return fail(reply, e);
+    }
+  });
+
+  app.post('/api/cards/:id/reactions', async (req, reply) => {
+    const parsed = z.object({ emoji: z.string().max(8) }).safeParse(req.body);
+    if (!parsed.success) return reply.code(400).send(parsed.error.flatten());
+    try {
+      return service.react(viewerOf(req), String((req.params as { id: string }).id), parsed.data.emoji);
+    } catch (e) {
+      return fail(reply, e);
+    }
+  });
+
+  app.post('/api/reports', async (req, reply) => {
+    const parsed = z.object({ cardId: z.string(), reason: z.string().max(400) }).safeParse(req.body);
+    if (!parsed.success) return reply.code(400).send(parsed.error.flatten());
+    try {
+      return service.report(viewerOf(req), parsed.data.cardId, parsed.data.reason);
+    } catch (e) {
+      return fail(reply, e);
+    }
+  });
+
+  /* ----- groups ----- */
+
+  app.post('/api/groups', async (req, reply) => {
+    const parsed = z.object({ name: z.string().min(1).max(40) }).safeParse(req.body);
+    if (!parsed.success) return reply.code(400).send(parsed.error.flatten());
+    try {
+      return service.createGroup(viewerOf(req), parsed.data.name);
+    } catch (e) {
+      return fail(reply, e);
+    }
+  });
+
+  app.post('/api/groups/:id/invite', async (req, reply) => {
+    try {
+      return service.invite(viewerOf(req), String((req.params as { id: string }).id));
+    } catch (e) {
+      return fail(reply, e);
+    }
+  });
+
+  app.post('/api/invitations/accept', async (req, reply) => {
+    const parsed = z.object({ code: z.string().min(4).max(20) }).safeParse(req.body);
+    if (!parsed.success) return reply.code(400).send(parsed.error.flatten());
+    try {
+      return service.acceptInvite(viewerOf(req), parsed.data.code);
+    } catch (e) {
+      return fail(reply, e);
+    }
+  });
+
+  /* ----- widgets ----- */
+
+  app.get('/api/widgets', async (req) => service.widgetsOf(viewerOf(req)));
+
+  app.post('/api/widgets', async (req, reply) => {
+    const parsed = z.object({
+      kind: z.enum(['todo', 'class', 'mark']),
+      payload: z.record(z.string(), z.unknown()),
+      dueAt: z.string().optional(),
+    }).safeParse(req.body);
+    if (!parsed.success) return reply.code(400).send(parsed.error.flatten());
+    try {
+      return service.widgetCreate(viewerOf(req), parsed.data.kind, parsed.data.payload, parsed.data.dueAt);
+    } catch (e) {
+      return fail(reply, e);
+    }
+  });
+
+  /* ----- media ----- */
+
+  app.post('/api/upload', async (req, reply) => {
+    try {
+      const uid = viewerOf(req);
+      if (!uid) return reply.code(401).send({ error: 'sign in' });
+      const file = await req.file({ limits: { fileSize: 5 * 1024 * 1024 } });
+      if (!file) return reply.code(400).send({ error: 'multipart file required' });
+      const buf = await file.toBuffer();
+      const imageUrl = service.storeImage(uid, buf, file.mimetype ?? 'image/jpeg').imageUrl;
+      return { imageUrl };
+    } catch (e) {
+      return fail(reply, e);
+    }
+  });
+
+  app.get('/images/:id', async (req, reply) => {
+    try {
+      const { mime, bytes } = service.serveImage(viewerOf(req), String((req.params as { id: string }).id));
+      reply.header('Content-Type', mime);
+      reply.header('Cache-Control', 'private, max-age=3600');
+      return reply.send(bytes);
+    } catch (e) {
+      return fail(reply, e);
+    }
+  });
+
+  /* ----- admin ----- */
+
+  const adminGuard = (req: FastifyRequest, reply: FastifyReply): string | null => {
+    const uid = viewerOf(req);
+    if (!uid || !service.isAdmin(uid)) {
+      reply.code(403).send({ error: 'admin only' });
+      return null;
+    }
+    return uid;
+  };
+
+  app.post('/api/admin/cards/:id/hide', async (req, reply) => {
+    if (adminGuard(req, reply) === null) return;
+    try {
+      return service.setHidden(String((req.params as { id: string }).id), true);
+    } catch (e) {
+      return fail(reply, e);
+    }
+  });
+
+  app.post('/api/admin/cards/:id/unhide', async (req, reply) => {
+    if (adminGuard(req, reply) === null) return;
+    try {
+      return service.setHidden(String((req.params as { id: string }).id), false);
+    } catch (e) {
+      return fail(reply, e);
+    }
+  });
+
+  app.get('/api/admin/reports', async (req, reply) => {
+    if (adminGuard(req, reply) === null) return;
+    return { reports: service.reportsOpen() };
+  });
+}
+
+function randomToken(): string {
+  return Array.from({ length: 24 }, () => Math.floor(Math.random() * 256).toString(16).padStart(2, '0')).join('');
+}
+
+function feedOrEmpty(feed: { payload: unknown; fetchedAt: string } | undefined) {
+  return feed ?? { payload: [], fetchedAt: null };
+}
+
+export { z };

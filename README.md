@@ -32,7 +32,7 @@ Open the address Vite prints, `http://localhost:5173` by default.
 ```bash
 npm run build      # type check, then the production build in dist/client
 npm run preview    # serve the build on http://localhost:4173
-npm run verify     # check the built app in headless Chrome
+npm run verify     # every check; each suite gets its own fresh server
 npm run measure    # paints per second of the built app in headless Chrome
 ```
 
@@ -113,6 +113,13 @@ Its popovers open above it; `Esc` or a click outside closes them.
 - **Switch walls:** the `public` / `my wall` segment in the dock, or keep
   zooming through the edge of either wall. A ring shows how long to keep
   going. Every switch lands you centred at the wall's origin.
+- **Accounts:** the `sign in` item registers you (name + PIN) and gives
+  you your own wall on the server — one PIN per account, kept as a
+  scrypt hash.
+- **Friend groups:** a signed-in user opens the `groups` item, names a
+  group and gets an invite code with a QR image; friends scan it (or
+  type the eight-character code) and land on the group's shared wall,
+  which the server places midway between the members' homes.
 - **Add a card:** open `add` (or press `A`) on your wall, pick one from
   the palette, or type HTML and press `put in the selected cell`.
   Middle-drag picks the cells first; one selection becomes one card, up

@@ -8,7 +8,7 @@
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "check": "tsc --noEmit",
-    "verify": "node scripts/verify-build.mjs && node scripts/verify-select.mjs",
+    "verify": "node scripts/run-all.mjs",
     "verify:build": "node scripts/verify-build.mjs",
     "verify:select": "node scripts/verify-select.mjs",
     "measure": "node scripts/measure.mjs"

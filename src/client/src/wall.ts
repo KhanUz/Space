@@ -17,7 +17,7 @@ import { cardClassName, cardMarkup } from './templates';
 import { sanitizeHtml } from './sanitize';
 import { WallGL, type CardDraw } from './gl';
 import { EffectManager, type EffectFrame } from './effects';
-import { ServerLink, objectToStrings } from './server';
+import { ServerLink, objectToStrings, type SchedulePayload } from './server';
 import type { CardRecord } from '../../shared/cards.ts';
 import {
   CARD_SHADER_EXAMPLE, WALL_SHADER_EXAMPLE, SHADER_PRESETS, splitShaders, compileEffect,
@@ -236,8 +236,13 @@ export class Wall {
   private attachServer(): void {
     void (async () => {
       const ok = await this.server.connect();
-      if (!ok) return;
+      if (!ok) {
+        this.dock.showFeed('away');
+        return;
+      }
       this.server.joinPublic();
+      // The feed pill: what the server announced about the news source.
+      void this.server.health().then((h) => this.dock.showFeed(h.news ?? 'demo'));
       const snap = await this.server.snapshot();
       if (snap && snap.cards.length > 0) {
         this.publicCards = snap.cards.map(cardRecordToLayout);
@@ -254,6 +259,11 @@ export class Wall {
       this.server.onFeedEvent((source, payload) => {
         if (source === 'weather') this.applyWeatherFeed(payload as Record<string, string>);
         if (source === 'bingyan.news') this.applyNewsFeed(payload as Array<Record<string, string>>);
+        if (source.startsWith('schedule:')) this.applyScheduleFeed(payload as SchedulePayload);
+      });
+      // The timetable: today's lessons for the signed-in viewer.
+      void this.server.scheduleFeed().then((s) => {
+        if (s) this.applyScheduleFeed(s);
       });
       this.server.onCardEvent({
         created: (card) => this.applyRemoteCard(card, 'created'),
@@ -301,6 +311,45 @@ export class Wall {
     const privateHit = this.privateCards.some(apply);
     const publicHit = this.publicCards.some(apply);
     if (privateHit || publicHit) this.rebuildIndex();
+  }
+
+  /**
+   * Today's timetable lands in the classes widget of my wall: its rows
+   * are "time|course|room", and the row whose time equals data.now
+   * renders as the one in progress. The slot values also carry the
+   * watermark of where they came from.
+   */
+  private applyScheduleFeed(s: SchedulePayload): void {
+    // Demo mode: the server has no key, so its empty day must not wipe
+    // the placeholder rows a visitor sees on my wall.
+    if (s.mode === 'demo') return;
+    const lessons = s.lessons ?? [];
+    const rows = lessons.map((l) => `${l.time}|${l.course}|${l.room}`);
+    // Which row is live: the last lesson whose start has passed.
+    const minute = () => new Date().toTimeString().slice(0, 5);
+    const now = () => {
+      const t = minute();
+      let live = '';
+      for (const l of lessons) {
+        if (l.time <= t) live = l.time;
+        else break;
+      }
+      return live;
+    };
+    const apply = (card: LayoutCard) => {
+      if (card.kind !== 'widget' || card.data?.look !== 'classes') return;
+      card.data = {
+        ...card.data,
+        title: s.week ? `Teaching week ${s.week}` : 'Timetable',
+        lines: rows.join('\n'),
+        now: now(),
+      };
+    };
+    this.privateCards.forEach(apply);
+    const empty = rows.length === 0;
+    this.toast(empty ? 'timetable: nothing scheduled today' : `timetable: ${rows.length} lessons today`);
+    this.rebuildIndex();
+    void minute;
   }
 
   /** Put the campus news feed into the news cards of the public wall. */
@@ -938,6 +987,8 @@ export class Wall {
     const presetsOf = (where: 'card' | 'wall') => {
       const pick = document.createElement('select');
       pick.className = 'hud-presets';
+      // The ids the checks bind to, matching the box each menu fills.
+      pick.id = `hud-${where}-presets`;
       pick.title = 'shaders that come with the app';
       const own = SHADER_PRESETS.map((p, i) => ({ p, i })).filter(({ p }) => p.where === where);
       const other = SHADER_PRESETS.map((p, i) => ({ p, i })).filter(({ p }) => p.where !== where);
@@ -1246,7 +1297,7 @@ export class Wall {
 
   /** Keep the "put HTML in a selection" controls in step with the selection and the wall shown. */
   private updateHtmlBox(): void {
-    const $ = (id: string) => document.getElementById(id) as HTMLElement;
+    const $ = (sel: string) => document.querySelector(sel) as HTMLElement;
     const onPrivateWall = this.spaces.current === 'private';
     const s = this.selection;
     $('#hud-target')!.textContent = s

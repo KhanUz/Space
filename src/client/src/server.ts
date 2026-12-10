@@ -6,6 +6,20 @@
 import { io, type Socket } from 'socket.io-client';
 import type { CardRecord, GridRecord } from '../../shared/cards.ts';
 
+/** The timetable feed the wall renders into the classes widget. */
+export interface SchedulePayload {
+  ok: boolean;
+  date: string;
+  weekday?: number;
+  week?: number;
+  inTerm: boolean;
+  lessons: Array<{ time: string; endTime: string; course: string; room: string }>;
+  fetchedAt?: string;
+  cached?: boolean;
+  /** 'demo' when the server has no key and the payload is a placeholder. */
+  mode?: 'demo';
+}
+
 export interface ServerState {
   connected: boolean;
   user: { id: string; username: string; displayName: string; gridId?: string } | null;
@@ -123,6 +137,26 @@ export class ServerLink {
       return feed?.payload ?? null;
     } catch {
       return null;
+    }
+  }
+
+  /** The signed-in viewer's timetable; null when away or refused. */
+  async scheduleFeed(): Promise<SchedulePayload | null> {
+    try {
+      const res = await fetch('/api/feeds/schedule');
+      if (!res.ok) return null;
+      return (await res.json()) as SchedulePayload;
+    } catch {
+      return null;
+    }
+  }
+
+  /** {ok, news: 'live' | 'demo'} from the server's health route. */
+  async health(): Promise<{ news?: 'live' | 'demo' }> {
+    try {
+      return await fetch('/api/health').then((r) => r.json()) as { news?: 'live' | 'demo' };
+    } catch {
+      return {};
     }
   }
 

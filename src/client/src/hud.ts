@@ -52,6 +52,8 @@ class DockPop {
 
 export class Dock {
   readonly el: HTMLElement;
+  /** The feed-mode pill: "campus news · live | demo" at the dock's left. */
+  readonly status: HTMLButtonElement;
   private add: DockPop;
   private code: DockPop;
   private pops: DockPop[];
@@ -66,6 +68,13 @@ export class Dock {
     this.el = document.createElement('div');
     this.el.id = 'dock';
 
+    this.status = document.createElement('button');
+    this.status.type = 'button';
+    this.status.className = 'dock-feed is-demo';
+    this.status.id = 'dock-feed';
+    this.status.textContent = 'campus news · demo';
+    this.status.title = 'the campus news feed state — served from the Bingyan poller';
+
     const seg = document.createElement('div');
     seg.className = 'dock-seg';
     seg.append(this.space.public, this.space.private);
@@ -78,7 +87,7 @@ export class Dock {
     help.textContent = 'help';
     help.title = 'what the gestures are — H';
 
-    this.el.append(seg, this.add.button, this.code.button, help);
+    this.el.append(this.status, seg, this.add.button, this.code.button, help);
     this.pops = [this.add, this.code];
     // The popovers live in the document, above the dock (see hud.css).
     document.body.append(...this.pops.map((p) => p.pop));
@@ -186,6 +195,22 @@ export class Dock {
   litSpace(name: 'public' | 'private'): void {
     this.space.public.classList.toggle('is-here', name === 'public');
     this.space.private.classList.toggle('is-here', name === 'private');
+  }
+
+  /**
+   * The feed pill: "live" when the server polls Bingyan with a key,
+   * "demo" when it does not — with a title that says what is missing.
+   */
+  showFeed(mode: 'live' | 'demo' | 'away'): void {
+    this.status.classList.toggle('is-demo', mode !== 'live');
+    this.status.textContent = mode === 'live' ? 'campus news · live'
+      : mode === 'demo' ? 'campus news · demo'
+        : 'campus news · offline';
+    this.status.title = mode === 'live'
+      ? 'campus news arrives from the Bingyan Open Platform'
+      : mode === 'demo'
+        ? 'no BINGYAN_API_KEY on the server: the wall runs on demo news until one is set'
+        : 'the server is not reachable: the wall runs from this browser only';
   }
 
   /** Grey or free add and code: they answer on my wall only. */

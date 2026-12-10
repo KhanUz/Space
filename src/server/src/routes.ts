@@ -52,6 +52,18 @@ export function registerRoutes(app: FastifyInstance, deps: Deps): void {
     }
     done();
   };
+  // Reads: schedule looks upstream once a day per viewer, keep the
+  // bucket wide (120/min) so the wall itself never feels it.
+  const READS_PER_MIN = 120;
+  const limitReads = (req: FastifyRequest, reply: FastifyReply, done: () => void) => {
+    const ip = req.ip ?? 'unknown';
+    if (!takeToken(`r:${ip}`, READS_PER_MIN)) {
+      reply.header('Retry-After', String(retryAfter(`r:${ip}`, READS_PER_MIN)));
+      reply.code(429).send({ error: 'too many requests' });
+      return;
+    }
+    done();
+  };
 
   const viewerOf = (req: FastifyRequest): string | null => {
     const header = req.headers.authorization;
@@ -158,6 +170,15 @@ export function registerRoutes(app: FastifyInstance, deps: Deps): void {
 
   app.get('/api/feeds/news', async () => feedOrEmpty(service.feeds.cached('bingyan.news')));
   app.get('/api/feeds/weather', async () => feedOrEmpty(service.feeds.cached('weather')));
+
+  // The viewer's own timetable: cached per user, private to them.
+  app.get('/api/feeds/schedule', { preHandler: limitReads }, async (req, reply) => {
+    const uid = viewerOf(req);
+    if (!uid) return reply.code(401).send({ error: 'sign in to see your timetable' });
+    const periodTable = z.enum(['winter', 'summer', 'cyber']).optional()
+      .parse((req.query as { period_table?: string }).period_table);
+    return service.feeds.scheduleFor(uid, periodTable);
+  });
 
   /* ----- cards ----- */
 

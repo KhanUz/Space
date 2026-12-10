@@ -17,7 +17,7 @@ import { cardClassName, cardMarkup } from './templates';
 import { sanitizeHtml } from './sanitize';
 import { WallGL, type CardDraw } from './gl';
 import { EffectManager, type EffectFrame } from './effects';
-import { ServerLink } from './server';
+import { ServerLink, objectToStrings } from './server';
 import type { CardRecord } from '../../shared/cards.ts';
 import {
   CARD_SHADER_EXAMPLE, WALL_SHADER_EXAMPLE, SHADER_PRESETS, splitShaders, compileEffect,
@@ -1104,8 +1104,18 @@ export class Wall {
     if (this.spaces.current !== 'private' || !this.selection) return;
     const html = sanitizeHtml(this.htmlInput.value);
     if (!html.trim()) return; // nothing in it was allowed
-    this.privateCards = placeHtml(this.privateCards, this.selection, html);
-    savePrivateLayout(this.privateCards);
+    const placed = placeHtml(this.privateCards, this.selection, html);
+    savePrivateLayout(placed);
+    this.privateCards = placed;
+    // Signed in: the shared HTML card also lands on the server, so other
+    // group members see it; the local copy stays as the offline fallback.
+    const card = placed.at(-1);
+    if (this.server.state.user && card) {
+      void this.server.createCard({
+        cx: card.cx, cy: card.cy, wCells: card.wCells, hCells: card.hCells,
+        kind: 'note', payload: objectToStrings(card.data ?? {}), html,
+      });
+    }
     this.rebuildIndex();
   }
 

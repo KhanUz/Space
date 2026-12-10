@@ -15,6 +15,16 @@ export interface ServerState {
 
 type Listener = () => void;
 
+/** Payload values must be strings for the CardRecord contract. */
+export function objectToStrings(data: Record<string, unknown>): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(data)) {
+    if (v === undefined || v === null) continue;
+    out[k] = String(v);
+  }
+  return out;
+}
+
 export class ServerLink {
   private socket: Socket | null = null;
   state: ServerState = { connected: false, user: null, news: [] };

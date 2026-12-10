@@ -49,7 +49,7 @@ export interface Db {
   /* Groups. */
   groupCreate(id: string, name: string, ownerId: string, code: string): void;
   groupByCode(code: string): { id: string; name: string; ownerId: string } | undefined;
-  groupById(id: string): { id: string; name: string; ownerId: string } | undefined;
+  groupById(id: string): { id: string; name: string; ownerId: string; code: string } | undefined;
   /** Join a group; joining twice is a no-op (role refreshed). */
   groupMemberAdd(groupId: string, userId: string, role: string): void;
   groupMembersOf(groupId: string): Array<{ userId: string; role: string }>;
@@ -445,9 +445,9 @@ export function openDb(path: string): Db {
     },
 
     groupById(id) {
-      const r = stmt(`SELECT id, name, owner_id FROM groups WHERE id = ?`).get(id) as Row | undefined;
+      const r = stmt(`SELECT id, name, owner_id, invite_code FROM groups WHERE id = ?`).get(id) as Row | undefined;
       if (!r) return undefined;
-      return { id: r.id as string, name: r.name as string, ownerId: r.owner_id as string };
+      return { id: r.id as string, name: r.name as string, ownerId: r.owner_id as string, code: r.invite_code as string };
     },
 
     widgetCreate(id, userId, kind, payload, dueAt) {

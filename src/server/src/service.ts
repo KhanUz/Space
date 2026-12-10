@@ -261,6 +261,7 @@ export class Service {
     return { group: { id, name }, gridId, inviteCode };
   }
 
+  /** A fresh invite code for a group the viewer owns. */
   invite(viewer: string | null, groupId: string): { code: string } {
     if (!viewer) throw new ServiceError(401, 'sign in');
     const group = this.db.groupById(groupId);

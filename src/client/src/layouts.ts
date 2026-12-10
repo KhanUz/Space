@@ -1,6 +1,7 @@
 import type { CardData } from './templates';
 import { SHADER_PRESETS } from './shaders';
 import { MAX_CARD_W, MAX_CARD_H } from '../../shared/coords';
+import type { CardRecord } from '../../shared/cards.ts';
 
 // Layouts for the two walls.
 //
@@ -32,6 +33,8 @@ export interface LayoutCard {
    * GLSL functions, separated by a line of "---" (see shaders.ts).
    */
   shaders?: string;
+  /** True when the card came from the server and must not be saved locally. */
+  remote?: boolean;
 }
 
 /**
@@ -105,43 +108,45 @@ export function publicLayout(): LayoutCard[] {
 const PRIV_KEY = 'todaywall.layout.private';
 
 export function defaultPrivateLayout(): LayoutCard[] {
-  // A block of four cells by three, placed left of the origin so it sits
-  // clear of the panel on the right of the window.
+  // A block of cards centred on the origin (the corner of cells 0,0),
+  // so entering my wall always reads the same: the clock and the class
+  // by the origin, the weather and the todo to their left, the goals,
+  // countdown and photo to the right and below.
   return [
     {
-      id: 'p-weather', kind: 'widget', label: 'weather', cx: -3, cy: -1, wCells: 1, hCells: 1,
+      id: 'p-weather', kind: 'widget', label: 'weather', cx: -2, cy: -1, wCells: 1, hCells: 1,
       data: { theme: 'sunny', title: 'Weather', value: '22°', lines: 'Clear\nWind 2 m/s' },
       shaders: SHADER_PRESETS.find((p) => p.name === 'wave')?.code,
     },
     {
-      id: 'p-note', kind: 'note', label: 'note', cx: -2, cy: -1, wCells: 2, hCells: 1,
+      id: 'p-note', kind: 'note', label: 'note', cx: -1, cy: -1, wCells: 2, hCells: 1,
       data: { title: 'Today', body: 'Ship the demo\nCall home' },
     },
     {
-      id: 'p-todo', kind: 'widget', label: 'todo', cx: -3, cy: 0, wCells: 1, hCells: 2,
+      id: 'p-todo', kind: 'widget', label: 'todo', cx: -2, cy: 0, wCells: 1, hCells: 2,
       data: { title: 'Todo', lines: 'Wire HTML cards\nRecord a demo video\nSleep' },
     },
     {
-      id: 'p-clock', kind: 'widget', label: 'clock', cx: -2, cy: 0, wCells: 1, hCells: 1,
+      id: 'p-clock', kind: 'widget', label: 'clock', cx: -1, cy: 0, wCells: 1, hCells: 1,
       data: { look: 'clock' },
     },
     {
-      id: 'p-class', kind: 'widget', label: 'next class', cx: -1, cy: 0, wCells: 1, hCells: 1,
+      id: 'p-class', kind: 'widget', label: 'next class', cx: 0, cy: 0, wCells: 1, hCells: 1,
       data: {
         look: 'classes', title: 'Next class', now: '14:00',
         lines: '10:00|Linear algebra|B204\n14:00|Databases|A118\n16:00|Studio|C301',
       },
     },
     {
-      id: 'p-count', kind: 'widget', label: 'countdown', cx: -2, cy: 1, wCells: 1, hCells: 1,
+      id: 'p-count', kind: 'widget', label: 'countdown', cx: -1, cy: 1, wCells: 1, hCells: 1,
       data: { look: 'countdown', title: 'Exams', value: '12', total: '30' },
     },
     {
-      id: 'p-progress', kind: 'widget', label: 'goals', cx: -1, cy: 1, wCells: 1, hCells: 1,
+      id: 'p-progress', kind: 'widget', label: 'goals', cx: 0, cy: 1, wCells: 1, hCells: 1,
       data: { look: 'progress', title: 'Goals', lines: 'problems: 12/20\nchapters: 3/8' },
     },
     {
-      id: 'p-photo', kind: 'photo', label: 'photo', cx: 0, cy: 0, wCells: 1, hCells: 2,
+      id: 'p-photo', kind: 'photo', label: 'photo', cx: 1, cy: 0, wCells: 1, hCells: 2,
       data: { theme: 'night', caption: "Last week's sunset" },
       shaders: SHADER_PRESETS.find((p) => p.name === 'snow')?.code,
     },
@@ -205,5 +210,23 @@ export function cardWorldRect(card: LayoutCard, CELL_W: number, CELL_H: number) 
     y: card.cy * CELL_H,
     w: card.wCells * CELL_W,
     h: card.hCells * CELL_H,
+  };
+}
+
+/** A card from the server becomes a wall card. Slot names match the
+ * templates so both render the same. */
+export function cardRecordToLayout(card: CardRecord): LayoutCard {
+  const data: Record<string, string> = { ...card.payload };
+  return {
+    id: card.id,
+    kind: card.kind,
+    label: (data.title ?? card.kind).slice(0, 24),
+    cx: card.cx,
+    cy: card.cy,
+    wCells: card.wCells,
+    hCells: card.hCells,
+    data,
+    html: card.html,
+    remote: true,
   };
 }

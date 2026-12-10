@@ -2,9 +2,11 @@ import { Camera, isControl } from './camera';
 import { SpatialIndex, cellAt, type Entity } from './spatial';
 import { CELL_W, CELL_H, MAX_CARD_W, MAX_CARD_H } from '../../shared/coords';
 import { Spaces } from './spaces';
-import { Dock, welcomeOverlay, wallCodebox, type CodeBox } from './hud';
+import { Dock, wallCodebox } from './hud';
+import type { CodeBox } from './codebox';
 import {
   publicLayout, loadPrivateLayout, savePrivateLayout, moveCard, resizeCard,
+  cardRecordToLayout,
   CARD_PALETTE,
   type LayoutCard,
 } from './layouts';
@@ -15,6 +17,8 @@ import { cardClassName, cardMarkup } from './templates';
 import { sanitizeHtml } from './sanitize';
 import { WallGL, type CardDraw } from './gl';
 import { EffectManager, type EffectFrame } from './effects';
+import { ServerLink } from './server';
+import type { CardRecord } from '../../shared/cards.ts';
 import {
   CARD_SHADER_EXAMPLE, WALL_SHADER_EXAMPLE, SHADER_PRESETS, splitShaders, compileEffect,
   loadWallShader, saveWallShader, shaderAnimates,
@@ -104,6 +108,8 @@ export class Wall {
   private wallShaderCode: string | null = null;
   private wallAnimates = false;
   private privateCards: LayoutCard[];
+  /** The public wall: the server's cards when it is reachable, demo layout otherwise. */
+  private publicCards: LayoutCard[] = publicLayout();
   private hover: string | null = null;
   private dragging: { id: string; offCx: number; offCy: number } | null = null;
   /** The cells chosen on the private wall: where "put HTML" puts it. */
@@ -111,6 +117,7 @@ export class Wall {
   /** A selection being dragged out: the cell where the drag began, and its pointer. */
   private marquee: { pointerId: number; anchor: { x: number; y: number } } | null = null;
   private htmlInput!: HTMLTextAreaElement;
+  private server = new ServerLink();
   private putButton!: HTMLButtonElement;
   private colsInput!: HTMLInputElement;
   private rowsInput!: HTMLInputElement;
@@ -171,6 +178,9 @@ export class Wall {
     this.spaces = new Spaces(this.cam, () => this.onSpaceChange());
     this.cam.onUserZoom = (dir) => this.spaces.userZoom(dir);
     this.privateCards = loadPrivateLayout();
+    // The server is the source of truth for the public wall; joining is
+    // fire and forget, the wall renders the demo layout until it answers.
+    this.attachServer();
 
     // The browser clears the canvas whenever it paints the cards, and
     // then calls this. So each frame is drawn here: the cards' pictures
@@ -184,6 +194,12 @@ export class Wall {
     this.attachResize();
     this.attachPointer();
     this.buildHud();
+    // The welcome overlay on first run; the dock's help reopens it.
+    {
+      let seen = false;
+      try { seen = localStorage.getItem(SEEN_KEY) === '1'; } catch { /* private mode */ }
+      if (!seen) this.showWelcome();
+    }
 
     // The atmosphere: a soft light that reads as depth over the flat
     // grid. It is still, so it draws one frame with the under layer and
@@ -212,6 +228,86 @@ export class Wall {
   // ---- data ----
 
   /**
+   * Reach the server once at boot: hydrate the public wall from the
+   * snapshot, join the public room and apply live card events as they
+   * arrive. The server is the source of truth for the public wall; the
+   * private wall stays local until accounts can own it.
+   */
+  private attachServer(): void {
+    void (async () => {
+      const ok = await this.server.connect();
+      if (!ok) return;
+      this.server.joinPublic();
+      const snap = await this.server.snapshot();
+      if (snap && snap.cards.length > 0) {
+        this.publicCards = snap.cards.map(cardRecordToLayout);
+        if (this.spaces.current !== 'private') this.rebuildIndex();
+      }
+      // Campus news for the news cards that only the server can fill.
+      const news = await this.server.newsFeed();
+      if (news.length > 0) this.applyNewsFeed(news);
+      this.server.onCardEvent({
+        created: (card) => this.applyRemoteCard(card, 'created'),
+        updated: (card) => this.applyRemoteCard(card, 'updated'),
+        deleted: ({ id }) => this.removeRemoteCard(id),
+        expired: ({ ids }) => ids.forEach((id) => this.removeRemoteCard(id)),
+      });
+    })();
+  }
+
+  /** A card the server says exists now: insert or replace in the public wall. */
+  private applyRemoteCard(card: CardRecord, mode: 'created' | 'updated'): void {
+    if (this.spaces.current === 'private') {
+      // Not the wall on screen; store and let a switch show it.
+      const cards = this.publicCards.filter((c) => c.id !== card.id);
+      cards.push(cardRecordToLayout(card));
+      this.publicCards = cards;
+      return;
+    }
+    const rest = this.publicCards.filter((c) => c.id !== card.id);
+    this.publicCards = [...rest, cardRecordToLayout(card)];
+    void mode;
+    this.rebuildIndex();
+  }
+
+  private removeRemoteCard(id: string): void {
+    if (!this.publicCards.some((c) => c.id === id)) return;
+    this.publicCards = this.publicCards.filter((c) => c.id !== id);
+    if (this.spaces.current !== 'private') this.rebuildIndex();
+  }
+
+  /** Put the campus news feed into the news cards of the public wall. */
+  private applyNewsFeed(news: Array<Record<string, string>>): void {
+    const slots = this.publicCards.filter((c) => c.kind === 'news');
+    news.slice(0, Math.max(slots.length, 4)).forEach((item, i) => {
+      const slot = slots[i % Math.max(1, slots.length)];
+      if (!slot) {
+        // No news slot left: add a card in the next free public column.
+        this.publicCards.push({
+          id: `news-${item.id ?? i}`,
+          kind: 'news',
+          label: 'news',
+          cx: -6 - i * 2,
+          cy: -2,
+          wCells: 1,
+          hCells: 1,
+          data: {
+            source: item.source ?? 'Bingyan',
+            time: item.time ?? '',
+            title: item.title ?? '',
+            body: item.body ?? '',
+          },
+          remote: true,
+        });
+        return;
+      }
+      slot.data = { ...slot.data, source: item.source ?? 'Bingyan', time: item.time ?? '', title: item.title ?? '', body: item.body ?? '' };
+      slot.remote = true;
+    });
+    if (this.spaces.current !== 'private') this.rebuildIndex();
+  }
+
+  /**
    * The resolution step for the cards' pictures: 1, 2 or 3, whichever is
    * the smallest not below the zoom. A picture taken at this step has a
    * real pixel for each on screen when the wall is zoomed in. It changes
@@ -227,7 +323,7 @@ export class Wall {
 
   private rebuildIndex(): void {
     const cards =
-      this.spaces.current === 'private' ? this.privateCards : publicLayout();
+      this.spaces.current === 'private' ? this.privateCards : this.publicCards;
     this.blocks = cards.map((card) => ({
       id: card.id, cx: card.cx, cy: card.cy, card,
     }));
@@ -650,13 +746,9 @@ export class Wall {
       actions.push(`<button type="button" class="cell-menu__act" data-act="delete">delete</button>`);
     }
     menu.innerHTML = actions.join('');
-    const at = (sx: number, sy: number) => {
-      const sw = window.innerWidth, sh = window.innerHeight;
-      menu.style.left = `${Math.min(x, sw - 150)}px`;
-      menu.style.top = `${Math.min(y, sh - 140)}px`;
-      void sx; void sy;
-    };
-    at(x, y);
+    // The add flyout opens upwards when the menu sits near the bottom
+    // of the screen (the dock's corner of the wall).
+    menu.classList.add('cell-menu--up');
     // add: a kind click creates a card of the whole rect's size.
     for (const kindButton of menu.querySelectorAll<HTMLButtonElement>('.cell-menu__kind')) {
       kindButton.addEventListener('click', () => {
@@ -690,12 +782,18 @@ export class Wall {
     this.menu = menu;
   }
 
-  /** Remove every card that covers any cell of the rectangle. */
+  /** Remove every card that covers any cell of the rectangle.
+   * Cards that came from the server are deleted there instead of only
+   * locally, so every viewer loses them together. */
   private deleteArea(rect: CellRect): void {
+    const gone = this.privateCards.filter((c) => touchesCard(rect, c));
+    if (gone.length === 0) return;
     const kept = this.privateCards.filter((c) => !touchesCard(rect, c));
-    if (kept.length === this.privateCards.length) return;
     this.privateCards = kept;
-    savePrivateLayout(this.privateCards);
+    for (const card of gone) {
+      if (card.remote) void this.server.deleteCard(card.id);
+    }
+    savePrivateLayout(this.privateCards.filter((c) => !c.remote || kept.includes(c)));
     this.rebuildIndex();
     // The area was cleared, so the selection goes with it.
     this.setSelection(null);
@@ -759,7 +857,7 @@ export class Wall {
 
     // The HTML box: a code box with its own status line.
     const htmlBox = wallCodebox(
-      'hud-html', null, 5,
+      'hud-html', 'hud-html-status', 5,
       '<h3>Hello</h3><p>your HTML</p>', 'HTML for the selected cells',
     );
     this.htmlInput = htmlBox.input;
@@ -770,6 +868,9 @@ export class Wall {
     this.putButton.className = 'hud-primary dock-wide';
     this.putButton.textContent = 'put in the selected cell';
     this.putButton.addEventListener('click', () => this.putHtml());
+    // A click anywhere outside closes the popovers; the put button also
+    // keeps the dock in step when the wall or the selection changed.
+    this.htmlInput.addEventListener('input', () => this.updateHtmlBox());
 
     // The palette: one click adds a card of that kind at the selection,
     // of the selection's whole size (an n × m selection gets n × m).
@@ -964,13 +1065,6 @@ export class Wall {
     document.body.appendChild(el);
   }
 
-  private buildWelcome(): void {
-    let seen = false;
-    try { seen = localStorage.getItem(SEEN_KEY) === '1'; } catch { /* private mode */ }
-    if (seen) return;
-    this.showWelcome();
-  }
-
   /** Text of the readout at the top left: the wall shown, and the cells selected last. */
   private showReadout(): void {
     const s = this.selection;
@@ -1115,9 +1209,11 @@ export class Wall {
 
   /** Keep the "put HTML in a selection" controls in step with the selection and the wall shown. */
   private updateHtmlBox(): void {
+    const $ = (id: string) => document.getElementById(id) as HTMLElement;
     const onPrivateWall = this.spaces.current === 'private';
     const s = this.selection;
-    $('#hud-target')!.textContent = s      ? `${rectLabel(s)} at (${s.x}, ${s.y})`
+    $('#hud-target')!.textContent = s
+      ? `${rectLabel(s)} at (${s.x}, ${s.y})`
       : 'nothing selected';
     if (s) {
       if (document.activeElement !== this.colsInput) this.colsInput.value = String(s.w);

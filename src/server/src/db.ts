@@ -67,7 +67,8 @@ export interface Db {
   kvSet(key: string, value: string): void;
 }
 
-const SCHEMA = `
+/** The tables, shared with the seed script so it can prepare a file too. */
+export const SCHEMA = `
 CREATE TABLE IF NOT EXISTS users (
   id TEXT PRIMARY KEY,
   username TEXT UNIQUE NOT NULL,

@@ -26,7 +26,7 @@ await send('Runtime.enable');
 await send('Emulation.setDeviceMetricsOverride', { width: 1400, height: 900, deviceScaleFactor: 1, mobile: false });
 await send('Page.navigate', { url: PAGE });
 const ready = async () => {
-  for (let i = 0; i < 80; i++) { if (await evaluate(`!!document.getElementById('hud-panel')`)) break; await wait(100); }
+  for (let i = 0; i < 80; i++) { if (await evaluate(`!!document.getElementById('dock')`)) break; await wait(100); }
 };
 await ready();
 // A fresh wall without the demo cards, so every cell the test uses is free.

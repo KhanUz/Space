@@ -31,7 +31,7 @@ const check = (name, ok, detail = '') => { console.log(`${ok ? 'ok  ' : 'FAIL'} 
 
 // ?e2e turns the test hook on in a build; a user visit has no hook.
 await send('Page.navigate', { url: PAGE + '?e2e' });
-for (let i = 0; i < 60; i++) { if (await evaluate(`!!document.getElementById('hud-panel')`)) break; await wait(100); }
+for (let i = 0; i < 60; i++) { if (await evaluate(`!!document.getElementById('dock')`)) break; await wait(100); }
 await wait(800);
 await evaluate(`const b = document.querySelector('#welcome .welcome__start'); if (b) b.click(); true`);
 await wait(300);

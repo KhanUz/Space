@@ -63,7 +63,7 @@ const bestShift = (a, b, maxShift) => {
 
 const openWall = async (space = 'public') => {
   await send('Page.navigate', { url: PAGE + '?e2e' });
-  for (let i = 0; i < 80; i++) { if (await evaluate(`!!document.getElementById('hud-panel')`)) break; await wait(100); }
+  for (let i = 0; i < 80; i++) { if (await evaluate(`!!document.getElementById('dock')`)) break; await wait(100); }
   await wait(700);
   await evaluate(`(() => { const b = document.querySelector('#welcome .welcome__start'); if (b) b.click(); })(); true`);
   if (space === 'private') { await evaluate(`document.getElementById('hud-private').click(); true`); await wait(500); }
@@ -94,7 +94,7 @@ const setCardShaders = (code) => evaluate(`(() => {
 })()`);
 await setCardShaders('vec4 effect(vec2 uv, vec4 color, float time) { return vec4(vec3(uv.y), 1.0); }');
 await send('Page.navigate', { url: PAGE + '?e2e' });
-for (let i = 0; i < 80; i++) { if (await evaluate(`!!document.getElementById('hud-panel')`)) break; await wait(100); }
+for (let i = 0; i < 80; i++) { if (await evaluate(`!!document.getElementById('dock')`)) break; await wait(100); }
 await wait(700);
 await evaluate(`(() => { const b = document.querySelector('#welcome .welcome__start'); if (b) b.click(); })(); true`);
 await evaluate(`document.getElementById('hud-private').click(); true`);
@@ -109,7 +109,7 @@ await setCardShaders([
   'vec4 effect(vec2 uv, vec4 color, float time) { return vec4(vec3(abs(pick(uv).r - uv.y)), 1.0); }',
 ].join('\n---\n'));
 await send('Page.navigate', { url: PAGE + '?e2e' });
-for (let i = 0; i < 80; i++) { if (await evaluate(`!!document.getElementById('hud-panel')`)) break; await wait(100); }
+for (let i = 0; i < 80; i++) { if (await evaluate(`!!document.getElementById('dock')`)) break; await wait(100); }
 await wait(700);
 await evaluate(`(() => { const b = document.querySelector('#welcome .welcome__start'); if (b) b.click(); })(); true`);
 await evaluate(`document.getElementById('hud-private').click(); true`);

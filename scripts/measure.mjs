@@ -37,7 +37,7 @@ const { send, evaluate, wait, stop } = await launch({ width: 1280, height: 800 }
 
 await send('Page.enable'); await send('Runtime.enable');
 await send('Page.navigate', { url: PAGE });
-for (let i = 0; i < 60; i++) { if (await evaluate(`!!document.getElementById('hud-panel')`)) break; await wait(100); }
+for (let i = 0; i < 60; i++) { if (await evaluate(`!!document.getElementById('dock')`)) break; await wait(100); }
 await wait(1500);
 await evaluate(`const b = document.querySelector('#welcome .welcome__start'); if (b) b.click(); true`);
 await wait(600);

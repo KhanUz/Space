@@ -1,75 +1,277 @@
-/* The settings panel, the status pill, toasts and the welcome overlay.
-   Colours come from the tokens in index.html. */
+/* The dock: the pill, its popovers, the code boxes, the status pill,
+   toasts and the welcome overlay. Colours come from the tokens in
+   index.html. */
 
-#hud-panel {
+/* ---- the dock pill ---- */
+
+#dock {
   position: fixed;
-  right: 12px;
-  top: 12px;
-  z-index: 11;
-  width: 300px;
-  max-height: calc(100vh - 24px);
+  left: 50%;
+  bottom: 14px;
+  transform: translateX(-50%);
+  z-index: 15;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 10px;
+  box-sizing: border-box;
+  background: color-mix(in srgb, var(--bg) 82%, transparent);
+  backdrop-filter: blur(10px);
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  box-shadow: var(--shadow);
+  font: 12px/1.4 var(--font-ui);
+}
+
+/* The space segment: the wall shown is lit. */
+.dock-seg {
+  display: flex;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 999px;
+  background: var(--surface-2);
+}
+
+.dock-seg button {
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-dim);
+  padding: 4px 12px;
+}
+
+.dock-seg button.is-here {
+  background: var(--surface);
+  color: var(--text);
+  font-weight: 600;
+}
+
+/* The dock items: add, code, help. */
+.dock__item {
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-dim);
+  padding: 4px 12px;
+}
+
+.dock__item:hover {
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+.dock__item.is-open {
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+/* Add and code answer on my wall only; elsewhere they read grey. */
+.dock__item.is-off {
+  opacity: 0.45;
+}
+
+.dock__item--quiet {
+  color: var(--text-faint);
+}
+
+/* ---- popovers ---- */
+
+.dock-pop {
+  position: fixed;
+  left: 50%;
+  bottom: 64px;
+  transform: translateX(-50%) translateY(6px);
+  z-index: 14;
+  width: 340px;
+  max-height: min(70vh, 520px);
   overflow-y: auto;
   box-sizing: border-box;
-  padding: 12px 14px;
-  background: var(--bg);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
+  padding: 14px;
+  background: color-mix(in srgb, var(--bg) 92%, transparent);
+  backdrop-filter: blur(12px);
+  border: 1px solid var(--border-strong);
+  border-radius: 12px;
   box-shadow: var(--shadow);
   color: var(--text-dim);
   font: 12px/1.6 var(--font-ui);
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 0.16s ease, transform 0.16s ease, visibility 0.16s;
 }
 
-/* The wordmark at the top of the panel. */
-.hud-brand {
-  display: flex;
-  flex-direction: column;
-  margin-bottom: 8px;
-  font-size: 15px;
-  font-weight: 700;
+.dock-pop.is-open {
+  opacity: 1;
+  visibility: visible;
+  transform: translateX(-50%) translateY(0);
+}
+
+.dock-pop__target {
+  color: var(--text-dim);
+}
+
+.dock-pop__target span {
   color: var(--text);
+  font-weight: 600;
 }
 
-.hud-brand span {
-  font-size: 11px;
-  font-weight: 400;
+.dock-pop__field {
+  display: block;
+  margin-top: 6px;
   color: var(--text-faint);
 }
 
-/* ---- sections ---- */
-
-.hud-sec {
-  margin-top: 6px;
-  border-top: 1px solid var(--border);
+.dock-pop__field input {
+  width: 44px;
+  padding: 3px 5px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--text);
+  font: 12px/1.4 var(--font-mono);
 }
 
-.hud-sec__head {
+.dock-wide {
+  width: 100%;
+  margin-top: 8px;
+}
+
+.dock-row {
+  display: flex;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.dock-row select {
+  flex: none;
+}
+
+.dock-row button {
+  flex: 1;
+}
+
+/* ---- code tabs ---- */
+
+.dock-tabs {
+  display: flex;
+  gap: 4px;
+  margin-bottom: 8px;
+}
+
+.dock-tabs__tab {
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-faint);
+  padding: 3px 12px;
+}
+
+.dock-tabs__tab.is-here {
+  background: var(--surface-2);
+  border-color: var(--border-strong);
+  color: var(--text);
+  font-weight: 600;
+}
+
+.dock-pane {
+  display: none;
+}
+
+.dock-pane.is-here {
+  display: block;
+}
+
+/* ---- the code box ---- */
+
+.codebox {
+  margin-top: 8px;
+}
+
+.codebox__page {
+  display: flex;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--surface);
+  overflow: hidden;
+  transition: border-color 0.12s ease;
+}
+
+.codebox__page:focus-within {
+  border-color: var(--accent);
+}
+
+.codebox__gutter {
+  flex: none;
+  width: 34px;
+  padding: 8px 0;
+  box-sizing: border-box;
+  overflow: hidden;
+  background: var(--surface-2);
+  border-right: 1px solid var(--border);
+  color: var(--text-faint);
+  font: 11px/1.55 var(--font-mono);
+  text-align: right;
+  user-select: none;
+  white-space: pre;
+}
+
+.codebox__input {
+  flex: 1;
+  display: block;
+  width: 100%;
+  min-height: 96px;
+  max-height: 320px;
+  padding: 8px 10px;
+  box-sizing: border-box;
+  resize: vertical;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--text);
+  font: 12px/1.55 var(--font-mono);
+  white-space: pre;
+}
+
+/* The gutter follows the page height, not its own content. */
+.codebox__page:has(.codebox__input[style*="height"]) .codebox__gutter {
+  height: auto;
+}
+
+.codebox__foot {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  width: 100%;
-  padding: 7px 0;
+  gap: 8px;
+  margin-top: 5px;
+}
+
+.codebox__load {
+  flex: none;
+  padding: 2px 8px;
   border: 0;
-  background: none;
-  color: var(--text);
-  font: 600 12px/1.4 var(--font-ui);
-  letter-spacing: 0.02em;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--accent);
+  font: 11px/1.6 var(--font-ui);
   cursor: pointer;
 }
 
-.hud-sec__mark::after {
-  content: "▾";
+.codebox__load:hover {
+  background: var(--surface-2);
+}
+
+.codebox__status {
+  overflow: hidden;
+  font: 11px/1.5 var(--font-mono);
   color: var(--text-faint);
+  white-space: normal;
 }
 
-.hud-sec:not(.is-open) .hud-sec__mark::after {
-  content: "▸";
+.codebox__status.is-error {
+  color: var(--danger);
+  word-break: break-word;
 }
 
-.hud-sec__body {
-  padding-bottom: 8px;
-}
-
-.hud-sec:not(.is-open) .hud-sec__body {
+.codebox__file {
   display: none;
 }
 
@@ -105,96 +307,11 @@ button:disabled {
   border-color: var(--accent);
 }
 
-.hud-mini {
-  padding: 4px 8px;
-  font-size: 11px;
-  color: var(--text-dim);
-}
-
-.hud-seg {
-  display: flex;
-  gap: 6px;
-  margin-top: 6px;
-}
-
-.hud-seg button {
-  flex: 1;
-}
-
-.hud-seg--inline {
-  display: inline-flex;
-  margin: 0;
-}
-
-.hud-seg--inline button {
-  flex: none;
-}
-
-.hud-field {
-  display: block;
-  margin-top: 6px;
-}
-
-.hud-field input[type="number"] {
-  width: 44px;
-  padding: 3px 5px;
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-sm);
-  background: var(--surface);
-  color: var(--text);
-  font: 12px/1.4 var(--font-mono);
-}
-
-.hud-field input[type="range"] {
-  width: 100%;
-  accent-color: var(--accent);
-}
-
-.hud-sub {
-  margin-top: 8px;
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  color: var(--text-faint);
-}
-
-.hud-hint {
-  margin-top: 4px;
-  font-size: 11px;
-  color: var(--text-faint);
-}
-
-.hud-note {
-  margin-top: 4px;
-  padding: 6px 8px;
-  border-radius: var(--radius-sm);
-  background: rgba(227, 179, 65, 0.08);
-  color: var(--accent-warm);
-  font: 11px/1.4 var(--font-mono);
-  white-space: pre-wrap;
-}
-
-.hud-note:empty {
-  display: none;
-}
-
-code {
-  font-family: var(--font-mono);
-  color: var(--text-dim);
-}
-
-textarea {
-  accent-color: var(--accent);
-}
-
-/* ---- card palette ---- */
-
 .hud-palette {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 6px;
-  margin-top: 8px;
+  margin-top: 10px;
 }
 
 .hud-palette__item {
@@ -203,6 +320,7 @@ textarea {
   gap: 7px;
   padding: 6px 9px;
   font-size: 12px;
+  text-align: left;
 }
 
 .hud-palette__chip {
@@ -220,8 +338,6 @@ textarea {
 .hud-palette__chip--widget { background: var(--ok); }
 .hud-palette__chip--photo { background: #79c0ff; }
 
-/* ---- shader presets ---- */
-
 .hud-presets {
   padding: 3px 6px;
   border: 1px solid var(--border-strong);
@@ -230,13 +346,14 @@ textarea {
   color: var(--text);
   font: 11px/1.4 var(--font-ui);
 }
+
 /* ---- toast ---- */
 
 #toast {
   position: fixed;
   left: 50%;
-  bottom: 26px;
-  z-index: 12;
+  bottom: 64px;
+  z-index: 16;
   transform: translateX(-50%);
   padding: 7px 16px;
   background: var(--surface-2);
@@ -317,6 +434,8 @@ textarea {
 
 .welcome__key {
   flex: none;
+  min-width: 76px;
+  text-align: center;
   padding: 1px 8px;
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-sm);
@@ -347,4 +466,10 @@ textarea {
   /* Wall gestures stay one layer below; an effect that wants clicks
      sets pointer-events itself. */
   pointer-events: none;
+}
+
+/* The hidden anchor the selection label lives in when its popover is
+   closed; the checks read its text at any time. */
+#hud-target[hidden] {
+  display: none;
 }

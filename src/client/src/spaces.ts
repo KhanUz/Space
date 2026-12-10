@@ -131,11 +131,6 @@ export class Spaces {
   private lastZoomAt = 0;
   /** 'bounce' only: when the limit was last hit. */
   private bouncedAt = -Infinity;
-  /** Where the camera was last centred in each space. Zoom is not kept. */
-  private centres: Record<SpaceId, { x: number; y: number }> = {
-    public: { x: 0, y: 0 },
-    private: { x: 0, y: 0 },
-  };
 
   constructor(
     private cam: Camera,
@@ -178,20 +173,19 @@ export class Spaces {
   goTo(space: SpaceId): void {
     if (space === this.current) return;
     this.cancel();
-    this.centres[this.current] = { x: this.cam.x, y: this.cam.y };
     this.current = space;
     this.applyZoomLimits();
 
-    // Carry the gesture's motion into the new space, then settle at
-    // normal scale: zooming in lands small and grows, zooming out lands
+    // Every entry lands centred at the origin: the wall reads the same
+    // way wherever the previous wall was left. The gesture's motion is
+    // carried in: zooming in lands small and grows, zooming out lands
     // large and shrinks.
-    const { x, y } = this.centres[space];
     const from = Math.min(
       this.cam.maxZoom,
       Math.max(this.cam.minZoom, ENTRY_ZOOM * LANDING_FROM[space]),
     );
-    this.cam.jumpTo(x, y, from);
-    this.cam.flyTo(x, y, ENTRY_ZOOM, LANDING_MS);
+    this.cam.jumpTo(0, 0, from);
+    this.cam.flyTo(0, 0, ENTRY_ZOOM, LANDING_MS);
     this.onChange();
   }
 

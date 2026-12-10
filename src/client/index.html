@@ -49,16 +49,17 @@
         height: 100%;
         display: block;
       }
-      /* The cell menu a left click opens. */
+      /* The cell menu a left click opens: same glass as the dock. */
       .cell-menu {
         position: fixed;
         z-index: 30;
-        min-width: 130px;
-        padding: 4px;
-        background: rgba(13, 17, 23, 0.96);
-        border: 1px solid #21262d;
-        border-radius: 8px;
-        box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+        min-width: 150px;
+        padding: 5px;
+        background: color-mix(in srgb, #0d1117 90%, transparent);
+        backdrop-filter: blur(10px);
+        border: 1px solid #30363d;
+        border-radius: 10px;
+        box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5);
         display: flex;
         flex-direction: column;
         gap: 2px;
@@ -70,9 +71,9 @@
         align-items: center;
         gap: 6px;
         width: 100%;
-        padding: 5px 8px;
+        padding: 6px 9px;
         border: 0;
-        border-radius: 5px;
+        border-radius: 6px;
         background: transparent;
         color: inherit;
         font: inherit;
@@ -121,8 +122,8 @@
         color: #8b949e;
         font: 12px/1.4 ui-monospace, monospace;
       }
-      /* Status pill: the wall shown, the zoom, the selection. It dims
-         after a few seconds without news (wall.ts toggles is-idle). */
+      /* Status pill: the wall shown, and the selection while fresh.
+         It dims after a few seconds without news (wall.ts toggles is-idle). */
       #hud {
         position: fixed;
         left: 12px;
@@ -131,6 +132,7 @@
         font: 12px/1.6 var(--font-ui);
         color: var(--text-dim);
         background: color-mix(in srgb, var(--bg) 78%, transparent);
+        backdrop-filter: blur(8px);
         border: 1px solid var(--border);
         border-radius: 999px;
         padding: 6px 14px;

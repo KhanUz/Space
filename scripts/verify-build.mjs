@@ -27,10 +27,10 @@ check('the server answers with the built page', res.status === 200 && (await res
 
 await send('Page.enable'); await send('Runtime.enable'); await send('Log.enable');
 await send('Page.navigate', { url: PAGE });
-for (let i = 0; i < 60; i++) { if (await evaluate(`!!document.getElementById('hud-panel')`)) break; await wait(100); }
+for (let i = 0; i < 60; i++) { if (await evaluate(`!!document.getElementById('dock')`)) break; await wait(100); }
 await wait(1500);
 check('no test hook in a build', await evaluate('typeof window.__todaywall') === 'undefined');
-check('the panel is built', await evaluate(`document.querySelectorAll('#hud-panel .hud-sec').length`) === 3);
+check('the dock is built', await evaluate(`!!document.getElementById('dock') && !!document.querySelector('#dock .dock-seg')`));
 check('five cards on the public wall', await evaluate(`document.querySelectorAll('#wall .card').length`) === 5, String(await evaluate(`document.querySelectorAll('#wall .card').length`)));
 check('the welcome overlay shows on first run', await evaluate(`!!document.getElementById('welcome')`));
 await shot('welcome');
@@ -74,7 +74,7 @@ await frames(10);
 
 // Reload: the welcome overlay stays gone, the added card stays.
 await send('Page.navigate', { url: PAGE });
-for (let i = 0; i < 60; i++) { if (await evaluate(`!!document.getElementById('hud-panel')`)) break; await wait(100); }
+for (let i = 0; i < 60; i++) { if (await evaluate(`!!document.getElementById('dock')`)) break; await wait(100); }
 await wait(1200);
 check('after a reload the overlay stays gone', await evaluate(`!document.getElementById('welcome')`));
 await evaluate(`document.getElementById('hud-private').click(); true`);

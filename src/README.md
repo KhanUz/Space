@@ -13,6 +13,8 @@ src/client/src/
   spaces.ts      the public and the private space, and switching between them
   selection.ts   the selected cells and their rectangle
   hud.ts         the dock: the pill, its popovers, the shortcuts
+  invites.ts     the invite popover: make a group, join one by its code
+  invite-qr.ts   the invite code as a QR image, drawn client-side
   codebox.ts     the line-numbered code box every editor field uses
   spatial.ts     which cards are near a point or in view
   layouts.ts     the layout types, the public wall, the default private wall
@@ -201,7 +203,6 @@ Both take `PREVIEW_URL` to say which page to open.
   private wall is still only a separate space in one browser.
 - **Per-user Bingyan keys for the timetable** (`/v1/schedule/days`);
   the current key is the server's own.
-- **Friend group invite UI** (the server endpoints exist).
 
 ## The server
 

@@ -111,6 +111,11 @@ export class ServerLink {
     }
   }
 
+  /** Pushed feed changes from the server's pollers. */
+  onFeedEvent(handler: (source: string, payload: unknown) => void): void {
+    this.socket?.on('feed:updated', (e: { source: string; payload: unknown }) => handler(e.source, e.payload));
+  }
+
   async weatherFeed(): Promise<Record<string, string> | null> {
     try {
       const feed = await fetch('/api/feeds/weather').then((r) => (r.ok ? r.json() : null)) as

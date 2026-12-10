@@ -246,6 +246,15 @@ export class Wall {
       // Campus news for the news cards that only the server can fill.
       const news = await this.server.newsFeed();
       if (news.length > 0) this.applyNewsFeed(news);
+      // The private weather widget follows the server's poller too.
+      void this.server.weatherFeed().then((w) => {
+        if (w) this.applyWeatherFeed(w);
+      });
+      // News and weather refresh while the wall is open.
+      this.server.onFeedEvent((source, payload) => {
+        if (source === 'weather') this.applyWeatherFeed(payload as Record<string, string>);
+        if (source === 'bingyan.news') this.applyNewsFeed(payload as Array<Record<string, string>>);
+      });
       this.server.onCardEvent({
         created: (card) => this.applyRemoteCard(card, 'created'),
         updated: (card) => this.applyRemoteCard(card, 'updated'),
@@ -274,6 +283,24 @@ export class Wall {
     if (!this.publicCards.some((c) => c.id === id)) return;
     this.publicCards = this.publicCards.filter((c) => c.id !== id);
     if (this.spaces.current !== 'private') this.rebuildIndex();
+  }
+
+  /** The server's weather lands in the weather widget of either wall. */
+  private applyWeatherFeed(w: Record<string, string>): void {
+    const apply = (card: LayoutCard): boolean => {
+      if (card.kind !== 'widget' || card.id !== 'p-weather') return false;
+      const data = card.data ?? {};
+      card.data = {
+        ...data,
+        theme: w.sky === 'rain' || w.sky === 'snow' ? 'rain' : 'sunny',
+        value: w.temperature ?? data.value,
+        lines: `${w.sky ?? ''}\nWind ${w.wind ?? ''}`,
+      };
+      return true;
+    };
+    const privateHit = this.privateCards.some(apply);
+    const publicHit = this.publicCards.some(apply);
+    if (privateHit || publicHit) this.rebuildIndex();
   }
 
   /** Put the campus news feed into the news cards of the public wall. */

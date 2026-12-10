@@ -80,6 +80,8 @@ export class Dock {
 
     this.el.append(seg, this.add.button, this.code.button, help);
     this.pops = [this.add, this.code];
+    // The popovers live in the document, above the dock (see hud.css).
+    document.body.append(...this.pops.map((p) => p.pop));
 
     // One popover open at a time; a second press closes it again.
     for (const item of this.pops) {

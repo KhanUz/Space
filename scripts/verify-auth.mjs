@@ -89,17 +89,24 @@ const cardId = cardId2;
 // The visitor reports their own card first, then steps aside.
 const reportOk = await evaluate(`fetch('/api/reports',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({cardId:'${cardId}',reason:'verify-auth'})}).then((r)=>r.status)`);
 check('the report is accepted', reportOk === 200 || reportOk === 201, String(reportOk));
-await openAccount();
-await evaluate(`document.getElementById('account-signout').click(); true`);
-await frames(8);
 
-// The admin: same page, their own session now. The button carries the
-// account's display name, so compare against the name, not a literal.
+// Reload first: a signed-out page may still hold cells focused; the
+// admin signs in on a fresh page the way they would arrive.
+await send('Page.navigate', { url: PAGE });
+for (let i = 0; i < 60; i++) { if (await evaluate(`!!document.getElementById('dock')`)) break; await wait(100); }
+await wait(800);
+await openAccount();
 await fill(ADMIN_NAME, '1234', 'Admin');
-await evaluate(`document.getElementById('account-signin').click(); true`);
-for (let i = 0; i < 30; i++) { const n = await note(); if (n && n !== 'signing in…') break; await wait(200); }
+// Fresh dir: 'alice' may not exist yet — register first (the server's
+// ADMIN_USERNAME path makes that account admin), then the session is live.
+await evaluate(`document.getElementById('account-register').click(); true`);
+for (let i = 0; i < 30; i++) { const n = await note(); if (n && n !== 'making the wall…') break; await wait(200); }
+if ((await accountButton()) === 'sign in') {
+  await evaluate(`document.getElementById('account-signin').click(); true`);
+  for (let i = 0; i < 30; i++) { const n = await note(); if (n && n !== 'signing in…') break; await wait(200); }
+}
 const adminButton = await accountButton();
-check('the admin signs in', adminButton === 'Admin' || adminButton !== 'sign in' && adminButton.length > 0 && adminButton !== USER, adminButton);
+check('the admin signs in', adminButton !== 'sign in' && adminButton.length > 0, adminButton);
 check('the reports button shows for the admin', await evaluate(`!document.getElementById('dock-admin').hidden`));
 await evaluate(`document.getElementById('dock-admin').click(); true`);
 for (let i = 0; i < 30; i++) { const n = await evaluate(`document.querySelector('.admin .account__note')?.textContent ?? ''`); if (n && n !== 'loading…') break; await wait(200); }

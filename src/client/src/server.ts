@@ -125,6 +125,11 @@ export class ServerLink {
     this.socket?.emit('join', { gridIds: ['grid:public'] });
   }
 
+  /** Join extra grid rooms (a group's shared wall) after they appear. */
+  joinGrids(gridIds: string[]): void {
+    this.socket?.emit('join', { gridIds });
+  }
+
   /** Latest cached campus news from the server's Bingyan poller. */
   async newsFeed(): Promise<Array<Record<string, string>>> {
     try {
@@ -188,6 +193,44 @@ export class ServerLink {
     } catch { /* away: the cookie dies with the session anyway */ }
     this.state.user = null;
     this.tell();
+  }
+
+  /* ----- groups: create, invite code, accept ----- */
+
+  /** POST JSON, return the parsed body; error text when refused. */
+  private async send<T>(path: string, body: unknown): Promise<T | { error: string }> {
+    try {
+      const res = await fetch(path, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+      if (!res.ok) {
+        const flat = data as { error?: string; fieldErrors?: Record<string, string[]>; message?: string };
+        const first = flat.fieldErrors ? Object.values(flat.fieldErrors).flat()[0] : undefined;
+        return { error: flat.error ?? first ?? flat.message ?? `failed (${res.status})` };
+      }
+      return data as T;
+    } catch {
+      return { error: 'the server is not reachable' };
+    }
+  }
+
+  /** Make a group; its shared grid and invite code come back. */
+  async createGroup(name: string): Promise<{ name: string; code: string; gridId: string } | { error: string }> {
+    const data = await this.send<{ group?: { name: string }; inviteCode?: string; gridId?: string }>('/api/groups', { name });
+    if ('error' in data) return data;
+    if (!data.inviteCode || !data.gridId) return { error: 'the server answered without an invite' };
+    return { name: data.group?.name ?? name, code: data.inviteCode, gridId: data.gridId };
+  }
+
+  /** Join a group by its invite code. */
+  async acceptInvite(code: string): Promise<{ name: string; gridId: string } | { error: string }> {
+    const data = await this.send<{ gridId?: string; name?: string }>('/api/invitations/accept', { code });
+    if ('error' in data) return data;
+    if (!data.gridId) return { error: 'the server answered without the group' };
+    return { name: data.name ?? 'the group', gridId: data.gridId };
   }
 
   /** POST JSON and shape the answer as user-or-error. */

@@ -322,6 +322,27 @@ export class Wall {
   }
 
   /**
+   * Fly to a group's shared wall: the camera centres on the grid the
+   * server placed midway between the members' homes, and the cards of
+   * the group come with the next snapshot round.
+   */
+  private flyToGrid(gridId: string): void {
+    void (async () => {
+      const snap = await this.server.snapshot();
+      const grid = snap?.grids.find((g) => g.id === gridId);
+      this.dock.closeAll();
+      if (grid) {
+        const cx = (grid.originX + grid.w / 2) * CELL_W;
+        const cy = (grid.originY + grid.h / 2) * CELL_H;
+        this.cam.flyTo(cx, cy, 1, 600);
+      } else {
+        // Not visible (or the snapshot lagged): the demo toast explains.
+        this.toast('the group wall is not on the snapshot yet');
+      }
+    })();
+  }
+
+  /**
    * Today's timetable lands in the classes widget of my wall: its rows
    * are "time|course|room", and the row whose time equals data.now
    * renders as the one in progress. The slot values also carry the
@@ -896,6 +917,9 @@ export class Wall {
       kind: card.kind, label: card.label,
       w: card.wCells, h: card.hCells,
       data: card.data ?? {}, html: card.html ?? '',
+      // The shaders go along too, so the tab draws the card the wall
+      // does (view.ts runs them on the canvas it keeps for them).
+      shaders: card.shaders ?? '',
       at: `${cell.x},${cell.y}`,
     }));
     window.open(`${window.location.pathname}?view=${payload}`, '_blank', 'noopener');
@@ -1111,6 +1135,22 @@ export class Wall {
     }, {
       openReports: () => this.server.openReports(),
       setHidden: (cardId, hidden) => this.server.setHidden(cardId, hidden),
+    }, {
+      createGroup: async (name) => {
+        const res = await this.server.createGroup(name);
+        if ('error' in res) return res;
+        // The group grid can only be seen after the poller's snapshot
+        // knows it: joining it means joining the room too.
+        this.server.joinGrids([res.gridId]);
+        return res;
+      },
+      acceptInvite: async (code) => {
+        const res = await this.server.acceptInvite(code);
+        if ('error' in res) return res;
+        this.server.joinGrids([res.gridId]);
+        return res;
+      },
+      flyTo: (gridId) => this.flyToGrid(gridId),
     });
     this.dock.mount({
       'hud-target': document.getElementById('hud-target')!,

@@ -1,5 +1,6 @@
 export type { CodeBox } from './codebox';
 import { codebox } from './codebox';
+import { InvitePop, type InviteActions } from './invites';
 
 // The dock: the wall's whole user interface in one floating pill at the
 // bottom of the screen. It replaces the developer panel: the space
@@ -291,6 +292,7 @@ export class Dock {
   /** The feed-mode pill: "campus news · live | demo" at the dock's left. */
   readonly status: HTMLButtonElement;
   readonly account: AccountPop;
+  readonly invitePop: InvitePop;
   private admin: AdminPop;
   private add: DockPop;
   private code: DockPop;
@@ -306,6 +308,8 @@ export class Dock {
     accountActions: AccountActions = { register: async () => 'the server is not reachable', login: async () => 'the server is not reachable', logout: () => {} },
     /** Report moderation, for a signed-in admin. */
     adminActions?: AdminActions,
+    /** Groups: create, join by code, fly to the grid. */
+    inviteActions?: InviteActions,
   ) {
     this.el = document.createElement('div');
     this.el.id = 'dock';
@@ -325,16 +329,21 @@ export class Dock {
     this.code = new DockPop('code', 'write a shader', 'E', onOpenPop);
     this.account = new AccountPop(accountActions);
     this.admin = new AdminPop(adminActions ?? { openReports: async () => [], setHidden: async () => false });
+    this.invitePop = new InvitePop(inviteActions ?? {
+      createGroup: async () => ({ error: 'the server is not reachable' }),
+      acceptInvite: async () => ({ error: 'the server is not reachable' }),
+      flyTo: () => {},
+    });
     const help = document.createElement('button');
     help.type = 'button';
     help.className = 'dock__item dock__item--quiet';
     help.textContent = 'help';
     help.title = 'what the gestures are — H';
 
-    this.el.append(this.status, seg, this.add.button, this.code.button, this.account.button, this.admin.button, help);
+    this.el.append(this.status, seg, this.add.button, this.code.button, this.account.button, this.invitePop.button, this.admin.button, help);
     this.pops = [this.add, this.code];
     // The popovers live in the document, above the dock (see hud.css).
-    document.body.append(...this.pops.map((p) => p.pop), this.account.pop, this.admin.pop);
+    document.body.append(...this.pops.map((p) => p.pop), this.account.pop, this.admin.pop, this.invitePop.pop);
 
     // One popover open at a time; a second press closes it again.
     for (const item of this.pops) {
@@ -344,11 +353,12 @@ export class Dock {
         item.open = !was;
       });
     }
-    for (const pop of [this.account, this.admin]) {
+    for (const pop of [this.account, this.admin, this.invitePop]) {
       pop.button.addEventListener('click', () => {
         const was = pop.pop.classList.contains('is-open');
         this.closeAll();
         pop.pop.classList.toggle('is-open', !was);
+        if (!was && 'onOpen' in pop && typeof pop.onOpen === 'function') pop.onOpen();
       });
     }
     help.addEventListener('click', () => {
@@ -362,6 +372,7 @@ export class Dock {
       if (this.pops.some((p) => p.pop.contains(e.target as Node))) return;
       if (this.account.pop.contains(e.target as Node)) return;
       if (this.admin.pop.contains(e.target as Node)) return;
+      if (this.invitePop.pop.contains(e.target as Node)) return;
       this.closeAll();
     });
 
@@ -488,6 +499,7 @@ export class Dock {
     for (const item of this.pops) item.open = false;
     this.account.pop.classList.remove('is-open');
     this.admin.pop.classList.remove('is-open');
+    this.invitePop.pop.classList.remove('is-open');
   }
 
   /** The account popover mirrors the session: name when signed in. */

@@ -315,10 +315,11 @@ export function codePanel(actions: CodePanelActions): CodePanel {
   /**
    * Draw the preview: the card a template of this code makes, two
    * cells wide. The HTML is limited to what a card may show
-   * (sanitize.ts).
+   * (sanitize.ts); the preview carries a scope id of its own, so the
+   * template's <style> block dresses the preview and nothing else.
    */
   const drawPreview = (): boolean => {
-    preview.innerHTML = `<div class="card__inner">${sanitizeHtml(codeBox.input.value)}</div>`;
+    preview.innerHTML = `<div class="card__inner" id="cw-template-preview">${sanitizeHtml(codeBox.input.value, 'cw-template-preview')}</div>`;
     return true;
   };
 

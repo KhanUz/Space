@@ -166,10 +166,12 @@ const TEMPLATES: Record<LayoutCard['kind'], (d: CardData) => CardTemplate> = {
 
 /**
  * The HTML inside a card element. A card of the user's own shows the
- * HTML they wrote. Any other card shows the template of its kind.
+ * HTML they wrote. Any other card shows the template of its kind. When
+ * the caller passes a scope id, `<style>` blocks the card carries are
+ * kept, with their selectors rewritten to that id (sanitize.ts).
  */
-export function cardMarkup(card: LayoutCard): string {
-  if (card.html) return sanitizeHtml(card.html);
+export function cardMarkup(card: LayoutCard, scope?: string): string {
+  if (card.html) return sanitizeHtml(card.html, scope);
   // A card without data, such as one saved before cards had content, is titled by its label.
   return TEMPLATES[card.kind]({ title: card.label, ...card.data }).html;
 }

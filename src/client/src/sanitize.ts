@@ -5,8 +5,14 @@ import DOMPurify from 'dompurify';
 // images, every link except mail links, and CSS that could load content or
 // take the card out of its place.
 //
-// The server will apply the same rules when it stores cards. Until it
-// exists this is the only check, so both saving and rendering go through
+// A <style> block is allowed for a card that carries a scope id: its CSS
+// is filtered and every selector is rewritten to start with that id, so
+// the rules can only ever match inside that one card (sanitizeStyle).
+// Without a scope id, style blocks are dropped, as they always were.
+//
+// The server will apply the same rules when it stores cards — and it has
+// no scope to offer, so what it stores never carries CSS of its own. Client
+// side this is the only check, so both saving and rendering go through
 // sanitizeHtml.
 
 const TAGS = ['h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'p', 'span', 'strong', 'em', 'ul', 'ol', 'li', 'img', 'div', 'a'];
@@ -44,10 +50,37 @@ const CSS_PROPERTIES = new Set([
   'width', 'height', 'min-width', 'min-height', 'max-width', 'max-height',
   'display', 'flex-direction', 'flex-wrap', 'flex-grow', 'flex-shrink', 'flex-basis',
   'align-items', 'justify-content', 'row-gap', 'column-gap', 'overflow-x', 'overflow-y',
+  // The rest are for <style> blocks only (style attributes stay small):
+  // shadows, gradients and filters for depth, and the motion pair that
+  // needs @keyframes.
+  'background-image', 'box-shadow', 'text-shadow', 'transform', 'transform-origin', 'filter',
+  'transition-property', 'transition-duration', 'transition-timing-function', 'transition-delay',
+  'animation-name', 'animation-duration', 'animation-timing-function', 'animation-delay',
+  'animation-iteration-count', 'animation-direction', 'animation-fill-mode', 'animation-play-state',
 ]);
 
 /** CSS values that load or run something are dropped. */
 const UNSAFE_CSS = /url\s*\(|expression\s*\(|javascript:|@import|\\/i;
+
+/**
+ * Properties and values that only make sense for a <style> block are
+ * held out of style attributes: a card element's own inline style is the
+ * app's to write, and an animated one would repaint every card. Gradients
+ * (background-image), the motion pair and filters are style-block-only.
+ */
+const ATTRIBUTE_ONLY = new Set([
+  'background-image', 'box-shadow', 'text-shadow', 'transform', 'transform-origin', 'filter',
+  'transition-property', 'transition-duration', 'transition-timing-function', 'transition-delay',
+  'animation-name', 'animation-duration', 'animation-timing-function', 'animation-delay',
+  'animation-iteration-count', 'animation-direction', 'animation-fill-mode', 'animation-play-state',
+]);
+
+/**
+ * A keyframes/a selector name a user may write. The scope rewrite
+ * prefixes chosen names with the card's scope, so the written form may
+ * not hold a character that could break out of it.
+ */
+const KEYFRAMES_NAME = /^cw-[a-z0-9-]+$/i;
 
 /**
  * Values that only reset a property. For every part of a shorthand that
@@ -68,9 +101,124 @@ function writtenProperties(text: string): Set<string> {
   return names;
 }
 
-/** Reduce HTML written by a user to what the allowlist permits. */
-export function sanitizeHtml(html: string): string {
-  const clean = DOMPurify.sanitize(html, {
+/**
+ * Reduce CSS written in a <style> block to what the allowlist permits,
+ * with every rule scoped to one card: each selector is prefixed with
+ * `#`+scope, and keyframes names with `scope+'--'`, so the rules can
+ * never match outside the card (an id selector only matches below that
+ * element). The parse is a `DOMParser` document's stylesheet from the
+ * same text, so escapes, comments and strings are read as the browser
+ * reads them — no regex over raw text.
+ *
+ * Selectors may name only `cw-` classes, element names, and the scope
+ * id itself; anything else (`#dock`, `.card__title`, `body`, `*`) drops
+ * the rule. Only style-block-only properties (ATTRIBUTE_ONLY) plus the
+ * base ones are kept in declarations. Returns '' when nothing is left.
+ */
+export function sanitizeStyle(css: string, scope: string): string {
+  // The scope rides into selectors as an id: it has to look like one,
+  // and only ids the app itself mints (word characters, dashes) pass.
+  // Anything odd from stored data means no styles, as before.
+  if (!/^[A-Za-z][\w-]*$/.test(scope)) return '';
+  const doc = new DOMParser().parseFromString(`<style>${css}</style>`, 'text/html');
+  const sheet = doc.head.querySelector('style')?.sheet as CSSStyleSheet | null;
+  if (!sheet) return '';
+  const out: string[] = [];
+  /**
+   * A selector is kept when every word it names is one a card may name:
+   * an element of the allowlist, a `cw-` class, or a pseudo-class over
+   * those. The universal selector, attribute selectors and strings stay
+   * out, as do the pseudo-functions (`:not(`, `:is(`, …) that could
+   * carry a selector past this word check, and pseudo-elements. The
+   * scope id itself is added by the prefixing, so naming it is refused.
+   */
+  const keepSelector = (sel: string): boolean => {
+    if (sel.includes('*') || sel.includes('[') || sel.includes('"') || sel.includes("'")) return false;
+    if (/:not\(|:is\(|:where\(|:has\(|::/i.test(sel)) return false;
+    const tags = new Set(TAGS);
+    return [...sel.matchAll(/[A-Za-z-][\w-]*/g)].every(([word]) => {
+      if (word === scope) return false;
+      if (tags.has(word.toLowerCase())) return true;
+      return /^cw-[\w-]*$/i.test(word);
+    });
+  };
+  const keepDecl = (decl: CSSStyleDeclaration, name: string): string | null => {
+    const value = decl.getPropertyValue(name);
+    if (!CSS_PROPERTIES.has(name)) return null;
+    if (UNSAFE_CSS.test(value)) return null;
+    if (DEFAULT_CSS.test(value) && !writtenProperties(decl.cssText).has(name)) return null;
+    return `${name}: ${value}`;
+  };
+  const renamed = new Map<string, string>();
+  const walk = (rules: CSSRuleList) => {
+    for (const rule of [...rules]) {
+      if (rule instanceof CSSStyleRule) {
+        const parts = (rule.selectorText ?? '').split(',').filter(keepSelector);
+        if (parts.length === 0) continue;
+        const decls: string[] = [];
+        for (let i = 0; i < rule.style.length; i++) {
+          const kept = keepDecl(rule.style, rule.style[i]);
+          if (kept) decls.push(kept);
+        }
+        if (decls.length === 0) continue;
+        out.push(`${parts.map((p) => `#${scope} ${p.trim()}`).join(', ')} { ${decls.join('; ')}; }`);
+      } else if (rule instanceof CSSKeyframesRule) {
+        if (!KEYFRAMES_NAME.test(rule.name)) continue;
+        const frames: string[] = [];
+        for (const frame of [...rule.cssRules]) {
+          const fr = frame as CSSKeyframeRule;
+          const decls: string[] = [];
+          for (let i = 0; i < fr.style.length; i++) {
+            const kept = keepDecl(fr.style, fr.style[i]);
+            if (kept) decls.push(kept);
+          }
+          if (decls.length > 0) frames.push(`${fr.keyText} { ${decls.join('; ')}; }`);
+        }
+        if (frames.length === 0) continue;
+        // The name is ours now; animation-name values referencing it are rewritten after the walk.
+        renamed.set(rule.name, `${scope}--${rule.name}`);
+        out.push(`@keyframes ${scope}--${rule.name} { ${frames.join(' ')} }`);
+      } else if (rule instanceof CSSMediaRule) {
+        // A screen-only media test is kept, with its rules walked through.
+        // Others (`print`, `speech`) are dropped with their contents.
+        if (!/^\s*@media\s+screen\b/i.test(rule.conditionText ?? '')) continue;
+        const before = out.length;
+        walk(rule.cssRules);
+        if (out.length > before) {
+          out.splice(before, 0, `@media screen {`);
+          out.push(`}`);
+        }
+      }
+    }
+  };
+  walk(sheet.cssRules);
+  let text = out.join('\n');
+  // Any animation-name that survived but names a renamed keyframes
+  // follows the rename; other names did not survive, so they are left
+  // (the animation falls back to none).
+  for (const [from, to] of renamed) {
+    text = text.replaceAll(`animation-name: ${from}`, `animation-name: ${to}`);
+  }
+  return text;
+}
+
+/**
+ * Reduce HTML written by a user to what the allowlist permits. Style
+ * blocks pass through sanitizeStyle when a scope is given: the block's
+ * CSS is filtered and prefixed so it can only match inside the card.
+ */
+export function sanitizeHtml(html: string, scope?: string): string {
+  // Style blocks are pulled out before DOMPurify, which would drop them.
+  const styles: string[] = [];
+  const holder = document.createElement('div');
+  holder.innerHTML = html;
+  for (const tag of [...holder.querySelectorAll('style')]) {
+    styles.push(tag.textContent ?? '');
+    tag.remove();
+  }
+  const body = holder.innerHTML;
+
+  const clean = DOMPurify.sanitize(body, {
     ALLOWED_TAGS: TAGS,
     ALLOWED_ATTR: ATTRIBUTES,
     ALLOWED_URI_REGEXP: URLS,
@@ -97,12 +245,15 @@ export function sanitizeHtml(html: string): string {
     for (let i = 0; i < style.length; i++) {
       const property = style[i];
       const value = style.getPropertyValue(property);
-      if (!CSS_PROPERTIES.has(property) || UNSAFE_CSS.test(value)) continue;
+      if (!CSS_PROPERTIES.has(property) || ATTRIBUTE_ONLY.has(property) || UNSAFE_CSS.test(value)) continue;
       if (DEFAULT_CSS.test(value) && !written.has(property)) continue;
       kept.push(`${property}: ${value}`);
     }
     if (kept.length > 0) el.setAttribute('style', kept.join('; '));
     else el.removeAttribute('style');
   }
-  return doc.body.innerHTML;
+  // The style blocks, scoped, ride at the top of the card's markup.
+  const css = scope ? styles.map((s) => sanitizeStyle(s, scope)).filter(Boolean).join('\n') : '';
+  const styled = css ? `<style>${css}</style>` : '';
+  return styled + doc.body.innerHTML;
 }

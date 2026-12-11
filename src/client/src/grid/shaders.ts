@@ -141,6 +141,54 @@ vec4 effect(vec2 uv, vec4 color, float time) {
   return c;
 }`,
   },
+  {
+    name: 'aquarium',
+    where: 'card',
+    code: `// the card wobbles like it is under water
+vec4 effect(vec2 uv, vec4 color, float time) {
+  vec2 wobble = vec2(
+    sin(uv.y * 9.0 + time * 1.3) * 0.012,
+    sin(uv.x * 7.0 - time * 1.1) * 0.010
+  );
+  vec4 c = pick(uv + wobble);
+  float light = sin(uv.x * 6.0 - time * 0.8) * sin(uv.y * 5.0 + time * 0.6);
+  c.rgb *= 0.88 + light * 0.08;
+  c.rgb += vec3(0.05, 0.25, 0.30) * (0.5 + light * 0.5) * 0.10;
+  return c;
+}`,
+  },
+  {
+    name: 'heat shimmer',
+    where: 'card',
+    code: `// rising warm air bends the card, strongest at the bottom
+float hash(vec2 p) {
+  return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
+}
+vec4 effect(vec2 uv, vec4 color, float time) {
+  float rise = fract(uv.y + time * 0.22) * 6.2832;
+  vec2 bend = vec2(
+    sin(rise + uv.y * 20.0 + hash(vec2(floor(uv.y * 24.0), 1.0)) * 3.0) * 0.008,
+    0.0
+  );
+  vec4 c = pick(uv + bend * (1.0 - uv.y));
+  c.rgb *= 1.0 + (1.0 - uv.y) * (0.06 * sin(time * 2.0 + uv.x * 10.0));
+  return c;
+}`,
+  },
+  {
+    name: 'spotlight',
+    where: 'card',
+    code: `// a stage light sweeps across the card and leaves the corners dark
+vec4 effect(vec2 uv, vec4 color, float time) {
+  vec4 c = pick(uv);
+  float sweep = 0.5 + sin(time * 0.7) * 0.42;
+  float beam = 1.0 - smoothstep(0.0, 0.55, abs(uv.x - sweep));
+  float fall = 1.0 - smoothstep(0.2, 1.15, distance(uv, vec2(0.5)));
+  c.rgb *= 0.28 + beam * fall * 1.1;
+  c.rgb += vec3(1.0, 0.95, 0.8) * beam * fall * 0.12;
+  return c;
+}`,
+  },
   { name: 'rain', where: 'wall', code: WALL_SHADER_EXAMPLE },
   {
     name: 'aurora',
@@ -196,6 +244,45 @@ vec4 effect(vec2 uv, vec4 color, float time) {
   float band = 1.0 - smoothstep(0.0, 0.08, abs(fract(uv.y - time * 0.08) - 0.5));
   c.rgb *= 0.93 + line * 0.07;
   c.rgb += band * 0.05;
+  return c;
+}`,
+  },
+  {
+    name: 'frosted glass',
+    where: 'wall',
+    code: `// the wall seen through frosted glass, with a clear circle that follows the pointer's side
+vec4 effect(vec2 uv, vec4 color, float time) {
+  float r = 0.35 + sin(time * 0.9) * 0.05;
+  // The clear lens wanders in a slow loop over the wall.
+  vec2 lens = vec2(
+    0.5 + sin(time * 0.23) * 0.33,
+    0.5 + sin(time * 0.31 + 1.7) * 0.33
+  );
+  vec4 near = vec4(0.0);
+  near += pick(uv + vec2(0.010, 0.000));
+  near += pick(uv - vec2(0.010, 0.000));
+  near += pick(uv + vec2(0.000, 0.008));
+  near += pick(uv - vec2(0.000, 0.008));
+  vec4 blur = near * 0.25;
+  float clear = 1.0 - smoothstep(r * 0.7, r, distance(uv, lens));
+  vec4 c = mix(blur, color, clear);
+  return c;
+}`,
+  },
+  {
+    name: 'dusk',
+    where: 'wall',
+    code: `// the wall sinks into dusk and warms back up with each slow breath
+vec4 effect(vec2 uv, vec4 color, float time) {
+  vec4 c = pick(uv);
+  float breath = sin(time * 0.25) * 0.5 + 0.5;
+  vec3 night = vec3(0.16, 0.20, 0.38);
+  vec3 warm = vec3(0.85, 0.55, 0.30);
+  // The top of the wall cools first, like the sky after sunset.
+  float depth = mix(1.0, 0.35, uv.y);
+  vec3 tint = mix(night, warm, breath * 0.5);
+  c.rgb = mix(c.rgb, c.rgb * tint * 2.0, 0.35 * depth);
+  c.rgb *= 0.82 + breath * 0.18;
   return c;
 }`,
   },

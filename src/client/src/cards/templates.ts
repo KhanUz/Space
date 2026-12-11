@@ -164,6 +164,86 @@ export const BUILTIN_TEMPLATES: CardTemplate[] = [
       '.cw-mail { height: 100%; display: flex; align-items: center; justify-content: center; background-color: #238636; }'
       + '.cw-mail a { color: #ffffff; font-size: 14px; font-weight: 600; text-decoration-line: none; }',
   },
+  {
+    id: 'b-sticky', name: 'sticky note', builtin: true,
+    code:
+      '<div class="cw-sticky">'
+      + '  <p>Pin this here.</p>'
+      + '</div>',
+    css:
+      '.cw-sticky { height: 100%; display: flex; align-items: center; padding: 10px 12px; background-color: #f7c948; transform: rotate(-1.5deg); box-shadow: 3px 4px 8px rgba(0, 0, 0, 0.45); border-bottom-left-radius: 2px; border-bottom-right-radius: 2px; border-top-right-radius: 2px; }'
+      + '.cw-sticky p { margin-top: 0px; margin-right: 0px; margin-bottom: 0px; margin-left: 0px; font-size: 13px; line-height: 1.4; color: #402c00; }',
+  },
+  {
+    id: 'b-countdown', name: 'countdown', builtin: true,
+    code:
+      '<div class="cw-count">'
+      + '  <span>Exam in</span>'
+      + '  <strong>12</strong>'
+      + '  <span class="cw-count__unit">days</span>'
+      + '</div>',
+    css:
+      '.cw-count { height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; background-color: #131620; }'
+      + '.cw-count > span { font-size: 10px; color: #8b949e; }'
+      + '.cw-count strong { margin-top: 2px; font-size: 34px; line-height: 1; color: #f85149; }'
+      + '.cw-count__unit { margin-top: 2px; color: #c9d1d9; }',
+  },
+  {
+    id: 'b-progress', name: 'progress bar', builtin: true,
+    code:
+      '<div class="cw-bar">'
+      + '  <div class="cw-bar__row"><span>Reading</span><strong>64%</strong></div>'
+      + '  <div class="cw-bar__track"><div class="cw-bar__fill"></div></div>'
+      + '</div>',
+    css:
+      '.cw-bar { height: 100%; display: flex; flex-direction: column; justify-content: center; row-gap: 6px; padding: 8px 12px; }'
+      + '.cw-bar__row { display: flex; justify-content: space-between; font-size: 11px; color: #c9d1d9; }'
+      + '.cw-bar__row strong { color: #3fb950; }'
+      + '.cw-bar__track { height: 8px; background-color: #21262d; border-top-left-radius: 4px; border-top-right-radius: 4px; border-bottom-right-radius: 4px; border-bottom-left-radius: 4px; overflow-x: hidden; overflow-y: hidden; }'
+      + '.cw-bar__fill { width: 64%; height: 100%; background-color: #3fb950; border-top-left-radius: 4px; border-bottom-left-radius: 4px; }',
+  },
+  {
+    id: 'b-class', name: 'next class', builtin: true,
+    code:
+      '<div class="cw-next">'
+      + '  <span>Next class</span>'
+      + '  <strong>Calculus II</strong>'
+      + '  <div class="cw-next__where">14:00 · Room 302</div>'
+      + '</div>',
+    css:
+      '.cw-next { height: 100%; display: flex; flex-direction: column; justify-content: center; padding: 8px 12px; background-color: #1a1423; }'
+      + '.cw-next > span { font-size: 10px; color: #8b949e; }'
+      + '.cw-next strong { margin-top: 2px; font-size: 15px; line-height: 1.2; color: #d2a8ff; }'
+      + '.cw-next__where { margin-top: 4px; font-size: 11px; color: #c9d1d9; }',
+  },
+  {
+    id: 'b-friend', name: 'friend online', builtin: true,
+    code:
+      '<div class="cw-friend">'
+      + '  <div class="cw-friend__dot"></div>'
+      + '  <span>Ming is online</span>'
+      + '</div>',
+    css:
+      '.cw-friend { height: 100%; display: flex; align-items: center; column-gap: 8px; padding: 8px 12px; background-color: #0d1117; }'
+      + '.cw-friend__dot { width: 10px; height: 10px; background-color: #3fb950; border-top-left-radius: 5px; border-top-right-radius: 5px; border-bottom-right-radius: 5px; border-bottom-left-radius: 5px; box-shadow: 0px 0px 6px #3fb950; }'
+      + '.cw-friend span { font-size: 12px; color: #c9d1d9; }',
+  },
+  {
+    id: 'b-poll', name: 'poll strip', builtin: true,
+    code:
+      '<div class="cw-poll">'
+      + '  <h3>Pizza tonight?</h3>'
+      + '  <div class="cw-poll__opt"><span>Yes</span><div class="cw-poll__bar cw-poll__bar--a"></div><strong>7</strong></div>'
+      + '  <div class="cw-poll__opt"><span>No</span><div class="cw-poll__bar cw-poll__bar--b"></div><strong>2</strong></div>'
+      + '</div>',
+    css:
+      '.cw-poll { height: 100%; display: flex; flex-direction: column; justify-content: center; row-gap: 5px; padding: 8px 12px; }'
+      + '.cw-poll h3 { margin-top: 0px; margin-right: 0px; margin-bottom: 0px; margin-left: 0px; font-size: 12px; color: #e6edf3; }'
+      + '.cw-poll__opt { display: flex; align-items: center; column-gap: 6px; font-size: 11px; color: #8b949e; }'
+      + '.cw-poll__bar--a { width: 78%; height: 6px; background-color: #58a6ff; border-top-left-radius: 3px; border-bottom-left-radius: 3px; }'
+      + '.cw-poll__bar--b { width: 22%; height: 6px; background-color: #484f58; border-top-left-radius: 3px; border-bottom-left-radius: 3px; }'
+      + '.cw-poll__opt strong { color: #e6edf3; }',
+  },
 ];
 
 /** localStorage key: the templates the user saved. */

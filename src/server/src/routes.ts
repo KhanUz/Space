@@ -2,6 +2,7 @@
 // parsing live here; permissions and writes live in service.ts.
 
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+import { randomBytes } from 'node:crypto';
 import { z } from 'zod';
 import { Service, ServiceError, SESSION_COOKIE_NAME, type CardInput } from './service.ts';
 import type { Db } from './db.ts';
@@ -376,7 +377,9 @@ export function registerRoutes(app: FastifyInstance, deps: Deps): void {
 }
 
 function randomToken(): string {
-  return Array.from({ length: 24 }, () => Math.floor(Math.random() * 256).toString(16).padStart(2, '0')).join('');
+  // A session token must be unguessable, so it comes from the CSPRNG —
+  // Math.random is predictable and would let a token be forged.
+  return randomBytes(24).toString('hex');
 }
 
 function feedOrEmpty(feed: { payload: unknown; fetchedAt: string } | undefined) {

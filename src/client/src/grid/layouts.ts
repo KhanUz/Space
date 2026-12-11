@@ -218,22 +218,6 @@ export function moveCard(cards: LayoutCard[], id: string, cx: number, cy: number
   return cards.map((c) => (c.id === id ? { ...c, cx, cy } : c));
 }
 
-/** Grow or shrink a card by whole cells, keeping its top-left cell (a double-click). */
-export function resizeCard(
-  cards: LayoutCard[], id: string, wCells: number, hCells: number,
-): LayoutCard[] {
-  const card = cards.find((c) => c.id === id);
-  if (!card) return cards;
-  const w = Math.max(1, wCells);
-  const h = Math.max(1, hCells);
-  const others = cards.filter((c) => c.id !== id);
-  const hits = (a: LayoutCard) =>
-    card.cx < a.cx + a.wCells && card.cx + w > a.cx &&
-    card.cy < a.cy + a.hCells && card.cy + h > a.cy;
-  if (others.some(hits)) return cards;
-  return cards.map((c) => (c.id === id ? { ...c, wCells: w, hCells: h } : c));
-}
-
 /** The edges of a card that a drag moves; the others stay where they are. */
 export type CardEdges = { left: boolean; right: boolean; top: boolean; bottom: boolean };
 

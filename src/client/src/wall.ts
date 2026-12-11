@@ -4,7 +4,7 @@ import { CELL_W, CELL_H } from '../../shared/coords';
 import { Spaces } from './grid/spaces';
 import { Dock } from './ui/hud';
 import {
-  publicLayout, loadPrivateLayout, savePrivateLayout, moveCard, resizeCard, stretchCard,
+  publicLayout, loadPrivateLayout, savePrivateLayout, moveCard, stretchCard,
   cardRecordToLayout,
   setCardCode, freeSpot,
   type LayoutCard,
@@ -932,19 +932,9 @@ export class Wall {
     stage.addEventListener('pointerup', endResize);
     stage.addEventListener('pointercancel', endResize);
 
-    // Double-click grows a card by one cell each way — in edit mode. In
-    // view mode it is only two clicks, which do nothing there.
-    stage.addEventListener('dblclick', (e) => {
-      if (this.spaces.current !== 'private' || this.mode === 'view') return;
-      const block = blockAt(cellOf(e));
-      if (!block) return;
-      const { card } = block;
-      this.privateCards = resizeCard(
-        this.privateCards, card.id, card.wCells + 1, card.hCells + 1,
-      );
-      savePrivateLayout(this.privateCards);
-      this.rebuildIndex();
-    });
+    // Cards change size only by a drag at their sides (endResize, and
+    // stretchCard under it): no double-click growth, which kept the
+    // top-left while the pointer may have meant any corner.
 
     // What the menu (a right click's) works on: a right click inside the
     // selection already on the wall keeps that selection — a new card

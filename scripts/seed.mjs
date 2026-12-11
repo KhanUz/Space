@@ -1,6 +1,7 @@
 // Seed: demo data for a fresh server (PLAN.md M6). Run once after boot:
 //   node scripts/seed.mjs
-// Creates alice/bob (PIN 1234), a group with a shared grid, notes, and
+//  Creates admin/user (PIN 1234) — admin is the platform admin, user an
+// ordinary visitor — plus a group with a shared grid, notes, and
 // public comments — one expiring within two minutes so expiry is visible.
 
 import { DatabaseSync } from 'node:sqlite';
@@ -164,8 +165,13 @@ if (!db.prepare("SELECT id FROM grids WHERE kind = 'public'").get()) {
   ).run(now());
 }
 
-const alice = user('alice', 'Alice', 0, 0, true);
-const bob = user('bob', 'Bob', 72, 24);
+// The two demo accounts (PLAN 6.9): the admin owns the public wall —
+// it is read-only for everyone else — and `user` is an ordinary
+// visitor with a home wall. Both sign in with PIN 1234.
+const admin = user('admin', 'Admin', 0, 0, true);
+const demoUser = user('user', 'User', 72, 24);
+const alice = admin;   // the suites' older name for the admin
+const bob = demoUser;  // and for the ordinary user
 
 // Friend group between the homes.
 const groupId = crypto.randomUUID();

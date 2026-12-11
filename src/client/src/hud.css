@@ -1,6 +1,6 @@
-/* The dock: the pill, its popovers, the code boxes, the status pill,
-   toasts and the welcome overlay. Colours come from the tokens in
-   index.html. */
+/* The dock and the edit window: the pill, its popovers, the code boxes,
+   the status pill, toasts and the welcome overlay. Colours come from
+   the tokens in index.html. */
 
 /* ---- the dock pill ---- */
 
@@ -46,7 +46,7 @@
   font-weight: 600;
 }
 
-/* The dock items: add, code, help. */
+/* The dock items: the account, the invites, the settings, help. */
 .dock__item {
   border: 0;
   border-radius: 999px;
@@ -180,16 +180,6 @@
   color: var(--text);
 }
 
-.dock__item.is-open {
-  background: var(--surface-2);
-  color: var(--text);
-}
-
-/* Add and code answer on my wall only; elsewhere they read grey. */
-.dock__item.is-off {
-  opacity: 0.45;
-}
-
 .dock__item--quiet {
   color: var(--text-faint);
 }
@@ -225,52 +215,16 @@
   transform: translateX(-50%) translateY(0);
 }
 
-.dock-pop__target {
-  color: var(--text-dim);
-}
-
-.dock-pop__target span {
-  color: var(--text);
-  font-weight: 600;
-}
-
+/* A field of a popover: a line with a faint name, and what it sets. */
 .dock-pop__field {
   display: block;
   margin-top: 6px;
   color: var(--text-faint);
 }
 
-.dock-pop__field input {
-  width: 44px;
-  padding: 3px 5px;
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-sm);
-  background: var(--surface);
-  color: var(--text);
-  font: 12px/1.4 var(--font-mono);
-}
-
-.dock-wide {
-  width: 100%;
-  margin-top: 8px;
-}
-
-.dock-row {
-  display: flex;
-  gap: 6px;
-  margin-top: 8px;
-}
-
-.dock-row select {
-  flex: none;
-}
-
-.dock-row button {
-  flex: 1;
-}
-
-/* ---- code tabs ---- */
-
+/* Small pills that stand for a choice: the wall's mode in the settings
+   popover, and what a template is written in, in the code panel. The
+   one that is the case is marked. */
 .dock-tabs {
   display: flex;
   gap: 4px;
@@ -292,18 +246,16 @@
   font-weight: 600;
 }
 
-.dock-pane {
-  display: none;
-}
-
-.dock-pane.is-here {
-  display: block;
-}
-
 /* ---- the code box ---- */
 
 .codebox {
   margin-top: 8px;
+  /* A line of code is as tall in the gutter of numbers as it is in the
+     text, and the gutter stops where the text area does, so each number
+     stays level with its line as far as the box shows them. */
+  --code-size: 12px;
+  --code-leading: 1.55;
+  --code-tall: 320px;
 }
 
 .codebox__page {
@@ -322,13 +274,14 @@
 .codebox__gutter {
   flex: none;
   width: 34px;
+  max-height: var(--code-tall);
   padding: 8px 0;
   box-sizing: border-box;
   overflow: hidden;
   background: var(--surface-2);
   border-right: 1px solid var(--border);
   color: var(--text-faint);
-  font: 11px/1.55 var(--font-mono);
+  font: 11px/calc(var(--code-size) * var(--code-leading)) var(--font-mono);
   text-align: right;
   user-select: none;
   white-space: pre;
@@ -339,7 +292,7 @@
   display: block;
   width: 100%;
   min-height: 96px;
-  max-height: 320px;
+  max-height: var(--code-tall);
   padding: 8px 10px;
   box-sizing: border-box;
   resize: vertical;
@@ -347,8 +300,11 @@
   outline: none;
   background: transparent;
   color: var(--text);
-  font: 12px/1.55 var(--font-mono);
+  font: var(--code-size)/var(--code-leading) var(--font-mono);
   white-space: pre;
+  /* A long line scrolls the box: where the platform draws its own
+     scrollbar, it takes the box's colours (a dark thumb, no track). */
+  scrollbar-color: var(--text-faint) transparent;
 }
 
 /* The gutter follows the page height, not its own content. */
@@ -427,46 +383,6 @@ button:disabled {
   border-color: var(--accent);
 }
 
-.hud-palette {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 6px;
-  margin-top: 10px;
-}
-
-.hud-palette__item {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  padding: 6px 9px;
-  font-size: 12px;
-  text-align: left;
-}
-
-.hud-palette__chip {
-  flex: none;
-  width: 10px;
-  height: 10px;
-  border-radius: 3px;
-  background: var(--border-strong);
-}
-
-.hud-palette__chip--note { background: var(--accent-warm); }
-.hud-palette__chip--news { background: var(--accent); }
-.hud-palette__chip--event { background: #bc8cff; }
-.hud-palette__chip--comment { background: #d29922; }
-.hud-palette__chip--widget { background: var(--ok); }
-.hud-palette__chip--photo { background: #79c0ff; }
-
-.hud-presets {
-  padding: 3px 6px;
-  border: 1px solid var(--border-strong);
-  border-radius: 6px;
-  background: var(--surface-2);
-  color: var(--text);
-  font: 11px/1.4 var(--font-ui);
-}
-
 /* ---- toast ---- */
 
 #toast {
@@ -499,19 +415,24 @@ button:disabled {
 
 /* ---- welcome overlay ---- */
 
+/* A real dialog: showModal() holds the top layer, Esc closes, and the
+   backdrop belongs to ::backdrop now. */
 #welcome {
-  position: fixed;
-  inset: 0;
-  z-index: 20;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: rgba(1, 4, 9, 0.72);
-  backdrop-filter: blur(3px);
+  width: auto;
+  max-width: none;
+  border: none;
+  padding: 0;
+  background: none;
+  color: var(--text-dim);
 }
 
 #welcome.is-gone {
   display: none;
+}
+
+#welcome::backdrop {
+  background: rgba(1, 4, 9, 0.72);
+  backdrop-filter: blur(3px);
 }
 
 .welcome__card {
@@ -584,6 +505,423 @@ button:disabled {
   font-weight: 600;
 }
 
+/* ---- the edit window ---- */
+
+/* A real dialog, as the welcome overlay is: showModal() holds the top
+   layer, Esc closes, and the backdrop belongs to ::backdrop. It is what
+   the cell menu's "edit" opens (editwindow.ts), on two pages: one for
+   a card — the built-in cards, each shown as the card it is, the
+   templates, the shaders that come with the app, and a code area under
+   them, which adds a card to empty cells or edits the card it was
+   opened on — and one for the shader of the whole wall. The code panel
+   (codepanel.ts), which `code` in the settings popover opens, wears
+   the same class for its shape. It is in the page only while it is
+   open. */
+.edit-window {
+  box-sizing: border-box;
+  width: min(760px, calc(100vw - 24px));
+  max-height: calc(100vh - 24px);
+  padding: 0;
+  overflow: hidden;
+  /* A scroll gesture over the window does not chain to the page behind
+      it (the page does not scroll, so this is the standard guard). */
+  overscroll-behavior: contain;
+  border: 1px solid var(--border-strong);
+  border-radius: 12px;
+  background: var(--bg);
+  box-shadow: var(--shadow);
+  color: var(--text-dim);
+  font: 12px/1.6 var(--font-ui);
+}
+
+/* Open, it is a column: the parts scroll when the window is taller than
+   the screen, and the row with the action stays. */
+.edit-window[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+.edit-window__scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  /* Where the platform draws its own scrollbar, it takes the window's
+     colours: a thumb that stands out from the window, on no track. */
+  scrollbar-color: var(--text-faint) transparent;
+  padding: 18px;
+}
+
+.edit-window__head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.edit-window__title {
+  margin: 0;
+  color: var(--text);
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  line-height: 1.4;
+}
+
+.edit-window__where {
+  margin: 0;
+  color: var(--text-faint);
+}
+
+.edit-window__close {
+  flex: none;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border-color: transparent;
+  background: transparent;
+  color: var(--text-faint);
+  font-size: 18px;
+  line-height: 1;
+}
+
+.edit-window__close:hover {
+  border-color: transparent;
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+/* ---- the pages ---- */
+
+/* Two pages under the title: the card, and the whole wall. The tab of
+   the page shown is lit, as the dock lights the wall shown. */
+.edit-window__tabs {
+  display: flex;
+  gap: 4px;
+  margin-top: 14px;
+}
+
+.edit-window__tab {
+  border-color: transparent;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-faint);
+  padding: 3px 12px;
+}
+
+.edit-window__tab[aria-selected="true"] {
+  background: var(--surface-2);
+  border-color: var(--border-strong);
+  color: var(--text);
+  font-weight: 600;
+}
+
+/* The size a new card has, in cells. The row is for a card to come: a
+   card being edited keeps its cells. */
+.edit-window__size {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 14px;
+  color: var(--text-faint);
+}
+
+.edit-window__size[hidden] {
+  display: none;
+}
+
+.edit-window__size input {
+  width: 44px;
+  padding: 3px 5px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--text);
+  font: 12px/1.4 var(--font-mono);
+}
+
+.edit-window__label {
+  margin: 18px 0 8px;
+  color: var(--text-faint);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+/* ---- the built-in shaders ---- */
+
+/* The heading, and on the same line what a click does. */
+.edit-window__labelrow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 2px 12px;
+  margin: 18px 0 8px;
+}
+
+.edit-window__labelrow .edit-window__label {
+  margin: 0;
+}
+
+.edit-window__note {
+  color: var(--text-faint);
+  font-size: 11px;
+}
+
+.edit-shaders {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+/* A shader's name as a small pill, apart from the cards above it. Its
+   code goes into the shaders box when it is picked. The one whose code
+   is in the box is marked, as the built-in a card already is; the mark
+   is styled from what is announced about it, so the two cannot
+   disagree. Hover is for pointers that hover: a finger would leave the
+   chip looking hovered after the tap. */
+.edit-shader {
+  min-block-size: 24px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: transparent;
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+@media (hover: hover) {
+  .edit-shader:hover {
+    border-color: var(--accent);
+    background: var(--surface);
+  }
+}
+
+.edit-shader[aria-current="true"] {
+  border-color: var(--accent);
+  background: var(--surface);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+/* ---- the code area ---- */
+
+.edit-code {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 14px;
+}
+
+/* Little room on a narrow window: one box under the other. */
+@media (max-width: 620px) {
+  .edit-code {
+    grid-template-columns: 1fr;
+  }
+}
+
+.edit-code__field {
+  min-width: 0;
+}
+
+/* The box under the two of what a card shows takes the whole width of
+   the code area: the shaders have the longer lines. */
+.edit-code__field--wide {
+  grid-column: 1 / -1;
+}
+
+/* ---- the templates ---- */
+
+/* The templates come in one row of chips. */
+.edit-templates {
+  display: grid;
+  gap: 6px;
+}
+
+.edit-templates__row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.edit-templates__row .edit-shaders {
+  flex: 1;
+  min-width: 0;
+}
+
+/* A chip that stands for a card which has a shader carries a dot in
+   the accent colour, so the shaded cards are told from the others. */
+.edit-shader[data-shaded]::after {
+  content: '';
+  display: inline-block;
+  width: 5px;
+  height: 5px;
+  margin-left: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+  vertical-align: middle;
+}
+
+.edit-code__label {
+  display: block;
+  color: var(--text);
+}
+
+/* ---- the row with the action ---- */
+
+.edit-window__foot {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 18px;
+  border-top: 1px solid var(--border);
+}
+
+.edit-window__hint {
+  /* Room to wrap on a narrow screen, beside the button. */
+  min-width: 0;
+  color: var(--text-faint);
+}
+
+/* The buttons of the page shown: one for the card, two for the wall. */
+.edit-window__acts {
+  display: flex;
+  flex: none;
+  gap: 6px;
+}
+
+.edit-window__acts[hidden] {
+  display: none;
+}
+
+.edit-window__put {
+  padding: 6px 16px;
+}
+
+/* ---- the code panel ---- */
+
+/* The panel (codepanel.ts) is an edit window in shape — it wears the
+   class — and has the name of the template in its editor, and a preview
+   of the card the template makes. */
+.code-panel__meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+}
+
+.code-panel__name {
+  flex: 1;
+  min-width: 200px;
+  color: var(--text);
+}
+
+.code-panel__name input {
+  margin-left: 8px;
+  padding: 4px 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--text);
+  font: 12px/1.4 var(--font-ui);
+}
+
+.code-panel__name input:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
+/* The preview is the card a template makes, two cells wide and twice
+   its size on the wall, on a frame: a template need not paint its own
+   ground. The stage scrolls sideways where the window is too narrow. */
+.code-panel__stage {
+  margin-top: 6px;
+  padding: 8px;
+  overflow-x: auto;
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius);
+}
+
+.code-panel__card {
+  position: relative;
+  display: block;
+  /* Two cells, at a cell's ratio (shared/coords.ts). */
+  width: 323.6px;
+  height: 100px;
+  zoom: 2;
+}
+
+/* ---- how it comes and goes ---- */
+
+/* In: a short fade and rise. Out is at once: a window that was answered
+   should not linger over the card it made. The rise is left out for
+   those who ask for less motion; the fade stays, shorter. */
+.edit-window {
+  opacity: 0;
+  transition: opacity 0.16s ease;
+}
+
+.edit-window[open] {
+  opacity: 1;
+}
+
+@starting-style {
+  .edit-window[open] {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .edit-window[open] {
+    transform: translateY(0);
+    transition: opacity 0.16s ease, transform 0.2s ease-out;
+  }
+
+  @starting-style {
+    .edit-window[open] {
+      transform: translateY(8px);
+    }
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .edit-window {
+    transition-duration: 0.01s;
+  }
+}
+
+.edit-window::backdrop {
+  background: rgba(1, 4, 9, 0.62);
+  transition: background-color 0.16s ease;
+  /* The backdrop takes a scroll gesture itself, and holds it there. */
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
+@starting-style {
+  .edit-window::backdrop {
+    background: rgba(1, 4, 9, 0);
+  }
+}
+
+/* A press on a shader is felt as well as seen. */
+@media (prefers-reduced-motion: no-preference) {
+  .edit-shader {
+    transition: border-color 0.12s ease, background-color 0.12s ease, transform 0.12s ease;
+  }
+
+  .edit-shader:active {
+    transform: scale(0.98);
+  }
+}
+
+/* The keys reach the window's controls: where they are is marked. */
+.edit-window button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
 /* ---- effect layer ---- */
 
 /* An html effect is placed over the canvas by the wall (wall.ts,
@@ -600,8 +938,3 @@ button:disabled {
   pointer-events: none;
 }
 
-/* The hidden anchor the selection label lives in when its popover is
-   closed; the checks read its text at any time. */
-#hud-target[hidden] {
-  display: none;
-}

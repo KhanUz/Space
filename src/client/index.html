@@ -51,7 +51,7 @@
         height: 100%;
         display: block;
       }
-      /* The cell menu a left click opens: same glass as the dock. */
+      /* The cell menu a right click opens: same glass as the dock. */
       .cell-menu {
         position: fixed;
         z-index: 30;
@@ -85,26 +85,11 @@
       .cell-menu button:hover {
         background: #1c2128;
       }
-      .cell-menu__head {
+      /* "edit" opens the edit window (editwindow.ts); it is the entry
+         the menu leads with. */
+      .cell-menu__edit {
         font-weight: 700;
         color: #58a6ff;
-      }
-      .cell-menu__add {
-        position: relative;
-      }
-      .cell-menu__kinds {
-        display: none;
-        flex-direction: column;
-        gap: 2px;
-        padding: 4px 0 0 10px;
-      }
-      .cell-menu__add.is-open .cell-menu__kinds {
-        display: flex;
-      }
-      .cell-menu__kinds .hud-palette__chip {
-        width: 10px;
-        height: 10px;
-        flex: none;
       }
       /* The view tab: one card, fullscreen. */
       body.is-view {
@@ -154,7 +139,6 @@
       <canvas id="wall" content="drawable"></canvas>
     </div>
     <div id="hud"></div>
-    <span id="hud-target" hidden></span>
     <script type="module" src="./src/main.ts"></script>
   </body>
 </html>

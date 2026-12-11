@@ -2,54 +2,15 @@ export type { CodeBox } from './codebox';
 import { codebox } from './codebox';
 import { InvitePop, type InviteActions } from './invites';
 
-// The dock: the wall's whole user interface in one floating pill at the
-// bottom of the screen. It replaces the developer panel: the space
-// switch, add content and the code boxes live here.
+// The dock: one floating pill at the bottom of the screen, with the feed
+// state, the space switch, the account, the invites, the settings and
+// help, and the popovers these open above it.
 //
-// The wall owns every control (it built them before the panel existed);
-// the dock supplies the shape around them: the pill, two popovers that
-// open above it, the keyboard shortcuts and the rules for when a
-// popover closes. The ids the wall and the checks bind to are kept,
-// because the elements are the wall's own.
-
-/** One dock button and the popover that opens from it. */
-class DockPop {
-  readonly button: HTMLButtonElement;
-  readonly pop: HTMLElement;
-
-  constructor(
-    label: string,
-    private hint: string,
-    private key: string,
-    private onOpened: () => void = () => {},
-  ) {
-    this.button = document.createElement('button');
-    this.button.type = 'button';
-    this.button.className = 'dock__item';
-    this.button.textContent = label;
-    this.button.title = `${hint} — ${key}`;
-    this.pop = document.createElement('div');
-    this.pop.className = 'dock-pop';
-  }
-
-  /** Opening lights the button; the wall is told to refresh its fields. */
-  set open(open: boolean) {
-    this.button.classList.toggle('is-open', open);
-    this.pop.classList.toggle('is-open', open);
-    if (open) this.onOpened();
-  }
-
-  get open(): boolean {
-    return this.pop.classList.contains('is-open');
-  }
-
-  /** The title says what it does, or why it is grey. */
-  enabled(on: boolean): void {
-    this.button.classList.toggle('is-off', !on);
-    this.button.title = on ? `${this.hint} — ${this.key}`
-      : `${this.hint} (switch to my wall first)`;
-  }
-}
+// Cards are not added here. That is what the edit window is for, which
+// the cell menu's "edit" opens (editwindow.ts): it holds the built-in
+// cards, the shaders and the code boxes. The wall creates the space
+// buttons and the dock places them; the dock builds the rest, acting on
+// the wall through the handlers it is given.
 
 /** Everything the account popover needs the wall to do. */
 export interface AccountActions {
@@ -243,11 +204,14 @@ class AccountPop {
       this.actions.logout();
       this.sync();
     });
-    // Enter in name or PIN signs in: the shorter path of the two.
+    // Enter in name or PIN signs in: the shorter path of the two. The
+    // composing check keeps a CJK IME's confirming Enter from signing in
+    // mid-composition (keyCode 229 covers Safari's out-of-order event).
     for (const input of [this.nameInput, this.pinInput]) {
       input.addEventListener('keydown', (e) => {
         if (e.key === 'Enter') {
           e.preventDefault();
+          if (e.isComposing || e.keyCode === 229) return;
           void this.submit('login');
         }
       });
@@ -287,6 +251,86 @@ class AccountPop {
   }
 }
 
+/** What the settings popover needs the wall to do. */
+export interface SettingsActions {
+  /** The mode the user picked: the wall applies and keeps it. */
+  setMode(mode: 'edit' | 'view'): void;
+  /** Show the code panel: shaders for a card or for the wall, and templates for cards. */
+  openCode(): void;
+}
+
+/**
+ * The settings popover: the wall's mode, and the way to its code. Edit
+ * is the wall as it is — cards added, dragged, resized, code written.
+ * View shows the same wall with nothing of that: pan and zoom, and a
+ * menu whose only entry is view, over a card. No code, no change.
+ */
+class SettingsPop {
+  readonly button: HTMLButtonElement;
+  readonly pop: HTMLElement;
+  private note: HTMLElement;
+  /** The way into the code panel; off in view mode, where nothing can be changed. */
+  readonly code: HTMLButtonElement;
+
+  constructor(private actions: SettingsActions) {
+    this.button = document.createElement('button');
+    this.button.type = 'button';
+    this.button.className = 'dock__item dock__item--quiet';
+    this.button.textContent = 'settings';
+    this.button.title = 'how the wall answers: edit it, or just look at it';
+    this.button.id = 'dock-settings';
+
+    this.pop = document.createElement('div');
+    this.pop.className = 'dock-pop';
+    const body = document.createElement('div');
+    body.className = 'dock-pop__body';
+    const label = document.createElement('div');
+    label.className = 'dock-pop__field';
+    label.append('mode: ');
+    const tabs = document.createElement('div');
+    tabs.className = 'dock-tabs';
+    for (const name of ['edit', 'view'] as const) {
+      const tab = document.createElement('button');
+      tab.type = 'button';
+      tab.className = 'dock-tabs__tab';
+      tab.textContent = name;
+      tab.dataset.pane = name;
+      tab.id = `settings-mode-${name}`;
+      tab.addEventListener('click', () => this.actions.setMode(name));
+      tabs.append(tab);
+    }
+    // The code panel opens from here, as a row under the mode: what it
+    // holds is named, since `code` alone says little.
+    const codeLabel = document.createElement('div');
+    codeLabel.className = 'dock-pop__field';
+    codeLabel.append('code: ');
+    this.code = document.createElement('button');
+    this.code.type = 'button';
+    this.code.id = 'settings-code';
+    this.code.className = 'dock-tabs__tab';
+    this.code.textContent = 'shaders and templates';
+    this.code.title = 'a shader for a card or for the whole wall, and templates for cards';
+    this.code.addEventListener('click', () => this.actions.openCode());
+    codeLabel.append(this.code);
+    this.note = document.createElement('p');
+    this.note.className = 'account__note';
+    body.append(label, tabs, codeLabel, this.note);
+    this.pop.append(body);
+    this.sync('edit');
+  }
+
+  /** Light the mode the wall is in, say what it means, and let code be written only where it changes something. */
+  sync(mode: 'edit' | 'view'): void {
+    for (const tab of this.pop.querySelectorAll<HTMLButtonElement>('.dock-tabs__tab[data-pane]')) {
+      tab.classList.toggle('is-here', tab.dataset.pane === mode);
+    }
+    this.code.disabled = mode === 'view';
+    this.note.textContent = mode === 'edit'
+      ? 'the wall answers: add, drag, resize, write code'
+      : 'a poster: pan and zoom; right-click a card and choose view to read it fullscreen — nothing can be changed here';
+  }
+}
+
 export class Dock {
   readonly el: HTMLElement;
   /** The feed-mode pill: "campus news · live | demo" at the dock's left. */
@@ -294,22 +338,20 @@ export class Dock {
   readonly account: AccountPop;
   readonly invitePop: InvitePop;
   private admin: AdminPop;
-  private add: DockPop;
-  private code: DockPop;
-  private pops: DockPop[];
+  readonly settings: SettingsPop;
 
   constructor(
     /** The two space buttons; the wall binds them, the dock lights them. */
     private space: { public: HTMLButtonElement; private: HTMLButtonElement },
     private onHelp: () => void,
-    /** When a popover opens, so the wall can refresh its fields. */
-    onOpenPop: () => void = () => {},
     /** Register/login/logout for the account popover. */
     accountActions: AccountActions = { register: async () => 'the server is not reachable', login: async () => 'the server is not reachable', logout: () => {} },
     /** Report moderation, for a signed-in admin. */
     adminActions?: AdminActions,
     /** Groups: create, join by code, fly to the grid. */
     inviteActions?: InviteActions,
+    /** The mode the wall answers in: edit, or a read-only view. */
+    settingsActions?: SettingsActions,
   ) {
     this.el = document.createElement('div');
     this.el.id = 'dock';
@@ -325,8 +367,6 @@ export class Dock {
     seg.className = 'dock-seg';
     seg.append(this.space.public, this.space.private);
 
-    this.add = new DockPop('add', 'add a card', 'A', onOpenPop);
-    this.code = new DockPop('code', 'write a shader', 'E', onOpenPop);
     this.account = new AccountPop(accountActions);
     this.admin = new AdminPop(adminActions ?? { openReports: async () => [], setHidden: async () => false });
     this.invitePop = new InvitePop(inviteActions ?? {
@@ -334,26 +374,21 @@ export class Dock {
       acceptInvite: async () => ({ error: 'the server is not reachable' }),
       flyTo: () => {},
     });
+    this.settings = new SettingsPop(settingsActions ?? { setMode: () => {}, openCode: () => {} });
+    // The code panel covers the page, so the popover does not stay open behind it.
+    this.settings.code.addEventListener('click', () => this.closeAll());
     const help = document.createElement('button');
     help.type = 'button';
     help.className = 'dock__item dock__item--quiet';
     help.textContent = 'help';
     help.title = 'what the gestures are — H';
 
-    this.el.append(this.status, seg, this.add.button, this.code.button, this.account.button, this.invitePop.button, this.admin.button, help);
-    this.pops = [this.add, this.code];
+    this.el.append(this.status, seg, this.account.button, this.invitePop.button, this.settings.button, this.admin.button, help);
     // The popovers live in the document, above the dock (see hud.css).
-    document.body.append(...this.pops.map((p) => p.pop), this.account.pop, this.admin.pop, this.invitePop.pop);
+    document.body.append(this.account.pop, this.admin.pop, this.invitePop.pop, this.settings.pop);
 
     // One popover open at a time; a second press closes it again.
-    for (const item of this.pops) {
-      item.button.addEventListener('click', () => {
-        const was = item.open;
-        this.closeAll();
-        item.open = !was;
-      });
-    }
-    for (const pop of [this.account, this.admin, this.invitePop]) {
+    for (const pop of [this.account, this.admin, this.invitePop, this.settings]) {
       pop.button.addEventListener('click', () => {
         const was = pop.pop.classList.contains('is-open');
         this.closeAll();
@@ -369,10 +404,10 @@ export class Dock {
     // A press anywhere outside the dock and its popovers closes them.
     window.addEventListener('pointerdown', (e) => {
       if (this.el.contains(e.target as Node)) return;
-      if (this.pops.some((p) => p.pop.contains(e.target as Node))) return;
       if (this.account.pop.contains(e.target as Node)) return;
       if (this.admin.pop.contains(e.target as Node)) return;
       if (this.invitePop.pop.contains(e.target as Node)) return;
+      if (this.settings.pop.contains(e.target as Node)) return;
       this.closeAll();
     });
 
@@ -381,78 +416,18 @@ export class Dock {
         this.closeAll();
         return;
       }
-      // The shortcuts answer only when the user is not writing.
+      // While a window has the page (a modal dialog), its own controls
+      // take the keys: help would open over it.
+      if (document.querySelector('dialog[open]')) return;
+      // The shortcut answers only when the user is not writing.
       const t = e.target as HTMLElement | null;
       if (t && /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)) return;
       if (e.ctrlKey || e.metaKey || e.altKey) return;
-      if (e.key === 'a' || e.key === 'A') this.toggle(this.add);
-      if (e.key === 'e' || e.key === 'E') this.toggle(this.code);      if (e.key === 'h' || e.key === 'H') {
+      if (e.key === 'h' || e.key === 'H') {
         this.closeAll();
         this.onHelp();
       }
     });
-  }
-
-  /**
-   * Take the wall's controls. The keys are the ids the fields carried in
-   * the old panel; the popovers place them in their new order. The wall
-   * keeps its own references, so both see the same elements.
-   */
-  mount(owned: Record<string, HTMLElement>): void {
-    // ---- the add popover: selection, size, the HTML box, the palette ----
-    const addBody = document.createElement('div');
-    addBody.className = 'dock-pop__body';
-    const target = document.createElement('div');
-    target.className = 'dock-pop__target';
-    target.append('selection: ', owned['hud-target']!);
-    owned['hud-target']!.hidden = false;
-    const size = document.createElement('label');
-    size.className = 'dock-pop__field';
-    size.append('size (cells): ', owned['hud-cols']!, ' × ', owned['hud-rows']!);
-    addBody.append(
-      target, size, owned['hud-html']!, owned['hud-put']!, owned['hud-palette']!,
-    );
-    this.add.pop.append(addBody);
-
-    // ---- the code popover: two tabbed panes of shader code ----
-    const codeBody = document.createElement('div');
-    codeBody.className = 'dock-pop__body';
-    const tabs = document.createElement('div');
-    tabs.className = 'dock-tabs';
-    for (const name of ['card', 'wall'] as const) {
-      const tab = document.createElement('button');
-      tab.type = 'button';
-      tab.className = 'dock-tabs__tab';
-      tab.textContent = name === 'card' ? 'card shader' : 'whole wall';
-      tab.dataset.pane = name;
-      tab.addEventListener('click', () => this.showPane(name));
-      tabs.append(tab);
-    }
-    const cardPane = document.createElement('div');
-    cardPane.className = 'dock-pane';
-    cardPane.dataset.pane = 'card';
-    cardPane.append(
-      owned['hud-card-shader']!, owned['hud-card-row']!, owned['hud-card-note']!,
-    );
-    const wallPane = document.createElement('div');
-    wallPane.className = 'dock-pane';
-    wallPane.dataset.pane = 'wall';
-    wallPane.append(
-      owned['hud-wall-shader']!, owned['hud-wall-row']!, owned['hud-wall-note']!,
-    );
-    codeBody.append(tabs, cardPane, wallPane);
-    this.code.pop.append(codeBody);
-    this.showPane('card');
-  }
-
-  /** One pane visible at a time, its tab lit. */
-  showPane(name: 'card' | 'wall'): void {
-    for (const pane of this.code.pop.querySelectorAll<HTMLDivElement>('.dock-pane')) {
-      pane.classList.toggle('is-here', pane.dataset.pane === name);
-    }
-    for (const tab of this.code.pop.querySelectorAll<HTMLButtonElement>('.dock-tabs__tab')) {
-      tab.classList.toggle('is-here', tab.dataset.pane === name);
-    }
   }
 
   /** Light the active space in the segment. */
@@ -477,29 +452,11 @@ export class Dock {
         : 'the server is not reachable: the wall runs from this browser only';
   }
 
-  /** Grey or free add and code: they answer on my wall only. */
-  enabled(onPrivate: boolean): void {
-    for (const item of this.pops) item.enabled(onPrivate);
-  }
-
-  /** The wall opens the add popover itself (a palette click, a cell). */
-  openAdd(): void {
-    this.closeAll();
-    this.add.open = true;
-  }
-
-  /** Open one popover and close the rest. */
-  private toggle(item: DockPop): void {
-    const was = item.open;
-    this.closeAll();
-    item.open = !was;
-  }
-
   closeAll(): void {
-    for (const item of this.pops) item.open = false;
     this.account.pop.classList.remove('is-open');
     this.admin.pop.classList.remove('is-open');
     this.invitePop.pop.classList.remove('is-open');
+    this.settings.pop.classList.remove('is-open');
   }
 
   /** The account popover mirrors the session: name when signed in. */
@@ -530,8 +487,9 @@ export function welcomeOverlay(): { el: HTMLElement; start: HTMLElement } {
       <ul class="welcome__hints">
         <li><span class="welcome__key">drag</span> pan the wall <span class="welcome__zh">拖动平移</span></li>
         <li><span class="welcome__key">scroll</span> zoom in and out <span class="welcome__zh">滚轮缩放</span></li>
+        <li><span class="welcome__key">middle-click</span> select a card, or a cell if it is empty <span class="welcome__zh">中键点选卡片，空格子则选中该格</span></li>
         <li><span class="welcome__key">middle-drag</span> pick the cells to fill <span class="welcome__zh">中键框选</span></li>
-        <li><span class="welcome__key">left-click</span> a cell for add · view · delete <span class="welcome__zh">点击格子添加 · 查看 · 删除</span></li>
+        <li><span class="welcome__key">right-click</span> a card or a cell for edit · view · delete <span class="welcome__zh">右键点击卡片或格子编辑 · 查看 · 删除</span></li>
         <li><span class="welcome__key">keep zooming</span> through the edge to switch walls <span class="welcome__zh">一直缩放穿过边界即可切换墙面</span></li>
       </ul>
       <button type="button" class="hud-primary welcome__start">start</button>

@@ -16,6 +16,8 @@ export interface CardTemplate {
   name: string;
   /** The HTML of the card. */
   code: string;
+  /** CSS the card is dressed with, scoped to it when it is rendered. */
+  css?: string;
   /** True for the ones that come with the app. They cannot be changed or removed; saving one makes a copy. */
   builtin?: boolean;
 }

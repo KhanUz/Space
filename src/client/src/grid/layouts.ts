@@ -28,6 +28,12 @@ export interface LayoutCard {
    */
   html?: string;
   /**
+   * CSS the user wrote for the card's HTML, kept beside it rather than
+   * in a style block inside it. Sanitize.ts scopes every selector to
+   * this one card before the markup is rendered.
+   */
+  css?: string;
+  /**
    * Shaders the user wrote for this card on their own wall: one or more
    * GLSL functions, separated by a line of "---" (see shaders.ts).
    */
@@ -43,12 +49,13 @@ export interface LayoutCard {
  * is; with none, a card keeps its kind's look. The shaders replace
  * the card's, and come off when there are none.
  */
-export function setCardCode(cards: LayoutCard[], id: string, html: string, shaders: string): LayoutCard[] {
+export function setCardCode(cards: LayoutCard[], id: string, html: string, css: string, shaders: string): LayoutCard[] {
   return cards.map((c) => {
     if (c.id !== id) return c;
     return {
       ...c,
       html: html || undefined,
+      css: css || undefined,
       label: codeLabel(html) || c.label,
       shaders: shaders || undefined,
     };

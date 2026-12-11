@@ -148,6 +148,7 @@ const windowState = () => evaluate(`(() => {
     put: put.textContent, putDisabled: put.disabled,
     hint: document.getElementById('edit-hint').textContent,
     html: document.getElementById('edit-html').value,
+    cssOut: document.getElementById('edit-css')?.value ?? '',
     shaders: document.getElementById('edit-shaders').value,
     focus: document.activeElement?.id ?? '',
   };
@@ -394,6 +395,33 @@ allowed.note = await status('edit-html-status');
 allowed.open = await open();
 allowed.count = (await stored()).length;
 check('HTML nothing of which can be shown is refused', allowed.open && allowed.count === before && allowed.note.startsWith('none of that HTML can be shown'), JSON.stringify(allowed));
+
+// 17b. The CSS box beside the HTML one: its code is kept on the card
+// apart from the HTML, and comes back in the box when the card is
+// edited again.
+await write('edit-html', '<p class="cw-greet">styled by its own box</p>');
+await write('edit-css', '.cw-greet { color: #58a6ff; font-weight: 700; }');
+await save();
+await frames(8);
+const cssCards = await stored();
+const withCss = cssCards.find((c) => c.html?.includes('styled by its own box'));
+check('CSS written beside the HTML is kept on the card',
+  !!withCss && withCss.css === '.cw-greet { color: #58a6ff; font-weight: 700; }', JSON.stringify(cssCards));
+const cssDrawn = await evaluate(`(() => {
+  const el = [...document.querySelectorAll('#wall .card')].find((c) => c.textContent.includes('styled by its own box'));
+  const p = el?.querySelector('.cw-greet');
+  return p ? { color: getComputedStyle(p).color, scoped: !!el.id && el.id.startsWith('cw-') } : null;
+})()`);
+check('the CSS box code dresses the card, scoped to it',
+  cssDrawn?.color === 'rgb(88, 166, 255)' && cssDrawn.scoped, JSON.stringify(cssDrawn));
+// Editing the card again shows both texts in their boxes.
+const cssId = withCss?.id;
+await openEditOn(...withCss.at.split(' ').map(Number).slice(0, 2));
+const back = await windowState();
+check('a card with CSS opens with HTML and CSS in their boxes',
+  back?.html === '<p class="cw-greet">styled by its own box</p>' &&
+    back?.cssOut === '.cw-greet { color: #58a6ff; font-weight: 700; }', JSON.stringify([back?.html, back?.cssOut]));
+await escape();
 
 // 18. What was written stays while the page lives: the window closed
 // with the code in it shows the same code when it opens again on empty

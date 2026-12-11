@@ -1196,9 +1196,9 @@ export class Wall {
     // or cells for a new card. It is also where the shader of the whole
     // wall is written.
     this.editWin = editWindow({
-      code: (at, html, shaders) => at.card
-        ? this.editCodedCard(at.card, html, shaders)
-        : this.addCodedCard(at.rect, html, shaders),
+      code: (at, html, css, shaders) => at.card
+        ? this.editCodedCard(at.card, html, css, shaders)
+        : this.addCodedCard(at.rect, html, css, shaders),
       wallShader: (code) => {
         const result = this.setWallShader(code, true);
         if ('error' in result) return result.error ?? 'the shader does not compile';
@@ -1310,13 +1310,17 @@ export class Wall {
    * they are. Signed in, the card also lands on the server, so other
    * group members see it; the local copy stays as the offline fallback.
    */
-  private putHtmlIn(rect: CellRect, html: string, shaders?: string): LayoutCard | null {
+  private putHtmlIn(rect: CellRect, html: string, css?: string, shaders?: string): LayoutCard | null {
     let placed = placeHtml(this.privateCards, rect, html);
     // The card that fills the rectangle now: the one placeHtml made, or
     // the one it refilled because the rectangle lies inside it.
     const card = placed.find((c) => touchesCard(rect, c)) ?? null;
-    if (card && shaders !== undefined) {
-      placed = placed.map((c) => (c === card ? { ...c, shaders: shaders || undefined } : c));
+    if (card && (css !== undefined || shaders !== undefined)) {
+      placed = placed.map((c) => (c === card ? {
+        ...c,
+        css: css !== undefined ? css || undefined : c.css,
+        shaders: shaders !== undefined ? shaders || undefined : c.shaders,
+      } : c));
     }
     savePrivateLayout(placed);
     this.privateCards = placed;
@@ -1339,7 +1343,7 @@ export class Wall {
    */
   private checkedCode(
     html: string, shaders: string, doing: 'added' | 'saved',
-  ): string | EditWindowProblem {
+  ): string | Omit<EditWindowProblem, 'box'> & { box: 'html' | 'shaders' } {
     const clean = sanitizeHtml(html);
     if (html.trim() !== '' && !clean.trim()) {
       return {
@@ -1361,7 +1365,7 @@ export class Wall {
    * box a message is about and the message, or null once the card is
    * on the wall.
    */
-  private addCodedCard(rect: CellRect, html: string, shaders: string): EditWindowProblem | null {
+  private addCodedCard(rect: CellRect, html: string, css: string, shaders: string): EditWindowProblem | null {
     if (this.spaces.current !== 'private' || this.mode === 'view') {
       return { box: 'html', message: 'switch to your wall first: nothing can be added here' };
     }
@@ -1375,7 +1379,7 @@ export class Wall {
     }
     const checked = this.checkedCode(html, shaders, 'added');
     if (typeof checked !== 'string') return checked;
-    const card = this.putHtmlIn(rect, checked, shaders);
+    const card = this.putHtmlIn(rect, checked, css, shaders);
     if (card) this.toast(`card added at (${card.cx}, ${card.cy})`);
     return null;
   }
@@ -1387,7 +1391,7 @@ export class Wall {
    * the box is empty. The card stays where it is, at its size; nothing
    * is added. What comes back is as for adding.
    */
-  private editCodedCard(card: LayoutCard, html: string, shaders: string): EditWindowProblem | null {
+  private editCodedCard(card: LayoutCard, html: string, css: string, shaders: string): EditWindowProblem | null {
     if (this.spaces.current !== 'private' || this.mode === 'view') {
       return { box: 'html', message: 'switch to your wall first: nothing can be changed here' };
     }
@@ -1404,7 +1408,7 @@ export class Wall {
     }
     const checked = this.checkedCode(html, shaders, 'saved');
     if (typeof checked !== 'string') return checked;
-    this.privateCards = setCardCode(this.privateCards, card.id, checked, shaders);
+    this.privateCards = setCardCode(this.privateCards, card.id, checked, css, shaders);
     savePrivateLayout(this.privateCards);
     this.rebuildIndex();
     this.toast(`card saved at (${now.cx}, ${now.cy})`);

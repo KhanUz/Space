@@ -171,7 +171,13 @@ const TEMPLATES: Record<LayoutCard['kind'], (d: CardData) => CardTemplate> = {
  * kept, with their selectors rewritten to that id (sanitize.ts).
  */
 export function cardMarkup(card: LayoutCard, scope?: string): string {
-  if (card.html) return sanitizeHtml(card.html, scope);
+  if (card.html || card.css) {
+    // The CSS rides beside the HTML as a style block, scoped to this
+    // one card when a scope id is given.
+    const body = card.html ?? '';
+    const wrap = scope && card.css ? `\n<style>${card.css}</style>` : '';
+    return scope ? sanitizeHtml(body + wrap, scope) : sanitizeHtml(body + wrap);
+  }
   // A card without data, such as one saved before cards had content, is titled by its label.
   return TEMPLATES[card.kind]({ title: card.label, ...card.data }).html;
 }

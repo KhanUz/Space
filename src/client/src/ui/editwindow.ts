@@ -45,11 +45,11 @@ export interface EditTarget {
 export interface EditWindowActions {
   /**
    * The code area was handed in, for the rectangle or for the card: the
-   * HTML and the shaders. Nothing comes back once the card is on the
-   * wall; otherwise the box a message is about and the message, and the
-   * window stays open, saying it under the box.
+   * HTML, its CSS, and the shaders. Nothing comes back once the card is
+   * on the wall; otherwise the box a message is about and the message,
+   * and the window stays open, saying it under the box.
    */
-  code(target: EditTarget, html: string, shaders: string): EditWindowProblem | null;
+  code(target: EditTarget, html: string, css: string, shaders: string): EditWindowProblem | null;
   /**
    * A shader was written for the whole wall: the code replaces the one
    * the wall had, and null takes it off. What comes back is the
@@ -61,7 +61,7 @@ export interface EditWindowActions {
 
 /** Why the code did not become a card. */
 export interface EditWindowProblem {
-  box: 'html' | 'shaders';
+  box: 'html' | 'css' | 'shaders';
   message: string;
 }
 
@@ -202,12 +202,17 @@ export function editWindow(actions: EditWindowActions): EditWindow {
   const htmlBox = wallCodebox(
     'edit-html', 'edit-html-status', 5, '<h3>Hello</h3><p>your HTML</p>', 'HTML for the card',
   );
+  const cssBox = wallCodebox(
+    'edit-css', 'edit-css-status', 5, '.cw-greet { color: #58a6ff; }', 'CSS for the card',
+  );
   const shaderBox = wallCodebox(
     'edit-shaders', 'edit-shaders-status', 5, SHADER_PLACEHOLDER, 'shaders for the card',
   );
   const code = one<HTMLDivElement>('edit-code');
-  /** The boxes of the code area, each with the one word its field is named by. */
-  const boxes: [CodeBox, string][] = [[htmlBox, 'HTML'], [shaderBox, 'shaders']];
+  /** The boxes of the code area, each with the one word its field is named by.
+   *  The CSS has the HTML beside it: the two together are what the card
+   *  shows, and either may be written alone. */
+  const boxes: [CodeBox, string][] = [[htmlBox, 'HTML'], [cssBox, 'CSS'], [shaderBox, 'shaders']];
   for (const [box, text] of boxes) {
     const field = document.createElement('div');
     field.className = 'edit-code__field';
@@ -251,11 +256,13 @@ export function editWindow(actions: EditWindowActions): EditWindow {
   };
   const templates = templateChips(one<HTMLElement>('edit-template-list'), (t) => {
     // A template says what the card shows, all of it: its code goes in
-    // the HTML box. The shaders stay: they only change how the card is
-    // drawn.
+    // the HTML box and its CSS in the CSS box. The shaders stay: they
+    // only change how the card is drawn.
     templatePicked = t.id;
     htmlBox.set(t.code);
+    cssBox.set(t.css ?? '');
     htmlBox.setStatus('');
+    cssBox.setStatus('');
     markTemplates();
     refresh();
     // The box takes the keys, as the shaders box does when a shader is
@@ -305,11 +312,10 @@ export function editWindow(actions: EditWindowActions): EditWindow {
         : 'write HTML code below to add a card of your own, or pick a template above'
       : inBox
         ? `${inBox.name} is in the shaders box: ${editing ? 'save puts it on the card' : 'the new card gets it'}`
-        : `Ctrl/Cmd+Enter in a box ${editing ? 'saves' : 'adds'} too`;
-  };
+        : `Ctrl/Cmd+Enter in a box ${editing ? 'saves' : 'adds'} too`;};
   const handIn = () => {
     const problem = actions.code(
-      target, htmlBox.input.value, shaderBox.input.value.trim(),
+      target, htmlBox.input.value, cssBox.input.value, shaderBox.input.value.trim(),
     );
     if (!problem) {
       el.close();
@@ -317,12 +323,13 @@ export function editWindow(actions: EditWindowActions): EditWindow {
     }
     // The message goes under the box it is about, which takes the focus,
     // and is brought into view: it may be below the window's fold.
-    const box: CodeBox = problem.box === 'html' ? htmlBox : shaderBox;
+    const box: CodeBox = problem.box === 'html' ? htmlBox
+      : problem.box === 'css' ? cssBox : shaderBox;
     box.setStatus(problem.message, 'error');
     box.input.focus();
     box.status.scrollIntoView({ block: 'nearest' });
   };
-  for (const box of [htmlBox, shaderBox]) {
+  for (const box of [htmlBox, cssBox, shaderBox]) {
     // A message is about the code as it was, so writing clears it; and
     // the button asks again whether there is a card to put on the wall.
     // Writing in the shaders box may make them one that comes with the
@@ -333,8 +340,7 @@ export function editWindow(actions: EditWindowActions): EditWindow {
       if (box === shaderBox) cardShaders.mark();
       else markTemplates();
       refresh();
-    };
-    box.onApply = handIn;
+    };    box.onApply = handIn;
   }
   put.addEventListener('click', handIn);
 
@@ -417,16 +423,20 @@ export function editWindow(actions: EditWindowActions): EditWindow {
       // While a card is edited, the keys start on the button that saves.
       // While one is added, they start on the first template: Enter on it
       // only fills the box, nothing is changed.
+      // A template's code goes in the HTML box; its CSS, when the
+      // template carries any, goes in the CSS box beside it.
       put.autofocus = card !== null;
       // The boxes show the code of the card being edited. For a card to
       // come they keep what is in them, which may be a draft.
       if (card) {
         htmlBox.set(card.html ?? '');
+        cssBox.set(card.css ?? '');
         shaderBox.set(card.shaders ?? '');
         // What the boxes hold is the card's, not a template picked before.
         templatePicked = null;
       }
       htmlBox.setStatus('');
+      cssBox.setStatus('');
       shaderBox.setStatus('');
       cardShaders.mark();
       // The templates are the ones saved now; the chip of the one whose

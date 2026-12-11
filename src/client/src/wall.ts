@@ -1218,7 +1218,7 @@ export class Wall {
         const result = this.setWallShader(code, true, 'private');
         return 'error' in result ? `not applied, the shader does not compile:\n${result.error ?? ''}` : null;
       },
-      addFromTemplate: (template) => this.addFromTemplate(template.name, template.code),
+      addFromTemplate: (template) => this.addFromTemplate(template.name, template.code, template.css),
     });
 
     this.litDock();
@@ -1444,14 +1444,14 @@ export class Wall {
    * one cell where there is none. What comes back is the message that
    * says why it was not added, and null once it is on the wall.
    */
-  private addFromTemplate(name: string, code: string): string | null {
+  private addFromTemplate(name: string, code: string, css?: string): string | null {
     if (this.mode === 'view') return 'switch to edit mode first: nothing can be added here';
     const html = sanitizeHtml(code);
     const selected = this.selection;
     const empty = selected && !this.privateCards.some((c) => touchesCard(selected, c)) ? selected : null;
     const rect = empty ?? freeSpot(this.privateCards, 2, 1) ?? freeSpot(this.privateCards, 1, 1);
     if (!rect) return 'no room for the card was found: select empty cells with the middle button';
-    const card = this.putHtmlIn(rect, html);
+    const card = this.putHtmlIn(rect, html, css);
     if (!card) return 'the card was not added';
     this.toast(`${name} added at (${card.cx}, ${card.cy})`);
     return null;

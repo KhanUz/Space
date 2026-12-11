@@ -213,16 +213,21 @@ await clickAt('#edit-template-list .edit-shader[data-name="note"]');
 await frames(4);
 const held = await windowState();
 check('a click on a template puts its code in the HTML box, which takes the keys',
-  held?.html.includes('Note') && held?.focus === 'edit-html', JSON.stringify([held?.html?.slice(0, 60), held?.focus]));
+  held?.html.includes('cw-note') && held?.focus === 'edit-html', JSON.stringify([held?.html?.slice(0, 60), held?.focus]));
+check('the template picked puts its CSS in the CSS box too',
+  held?.cssOut?.includes('.cw-note') === true, held?.cssOut ?? '');
 check('the template whose code is in the box is marked', (await chips()).filter((c) => c[3]).map((c) => c[0]).join() === 'note', '');
 
 // 6. Saving makes the card what the code says, where it is and at its
-// size. Its text is taken by the template's code.
+// size. Its text is taken by the template's code, and its CSS lands in
+// the CSS box as the template carried it.
 await save();
 await frames(8);
 const turned = await card('n');
 check('the template played over the card gives it that code, where it is',
-  turned?.html?.includes('Note') && turned?.at === '0 2 1 1' && !await open(), JSON.stringify(turned));
+  turned?.html?.includes('cw-note') && turned?.at === '0 2 1 1' && !await open(), JSON.stringify(turned));
+check('the template played over the card gives it its CSS',
+  turned?.css?.includes('.cw-note') === true, turned?.css ?? '');
 const drawn = await evaluate(`[...document.querySelectorAll('#wall .card--custom')].some((el) => el.textContent.includes('Note'))`);
 check('the card is drawn on the wall', drawn, drawn);
 
@@ -378,6 +383,7 @@ await wait(300);
 // 16. A shader on its own is not a card: the message says so under the
 // HTML box. Ctrl+Enter in a box adds too, so it is asked that way.
 await write('edit-html', '');
+await write('edit-css', '');
 const putDisabled = await evaluate(`document.getElementById('edit-put').disabled`);
 await ctrlEnter('edit-shaders');
 await wait(200);
@@ -425,12 +431,16 @@ await escape();
 
 // 18. What was written stays while the page lives: the window closed
 // with the code in it shows the same code when it opens again on empty
-// cells.
+// cells. A script written and refused is kept as text in the box, and
+// later openings start from it.
+await openEditOn(0, -3);
+await write('edit-html', '<script>alert(1)</script>');
+await write('edit-css', '');
 await escape();
-p = await centre(-2, 1);
+p = await centre(0, -2);
 await rightClick(p);
 await evaluate(`document.querySelector('.cell-menu [data-act="edit"]').click(); true`);
-const keptCode = await evaluate(`[document.getElementById('edit-html').value, document.getElementById('edit-shaders').value].join(' | ')`);
+const keptCode = await evaluate(`[document.getElementById('edit-html').value, document.getElementById('edit-css').value, document.getElementById('edit-shaders').value].join(' | ')`);
 check('the code written stays for the next time the window opens on empty cells', keptCode.includes('<script>alert(1)</script>'), keptCode);
 await escape();
 

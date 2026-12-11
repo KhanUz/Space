@@ -1,14 +1,14 @@
 import { sanitizeHtml } from './sanitize';
 
-// Templates for cards: starters a card is made from, written in HTML,
-// as any card of the user's own is (sanitize.ts limits it when it is
-// saved).
+// Templates for cards: starters a card is made from, written as any card
+// of the user's own is — HTML with the CSS beside it (both limited by
+// sanitize.ts when a card is made from them).
 //
 // Some come with the app; the rest are the user's, entered and saved in
 // the code panel (codepanel.ts) and kept in this browser. A card made
-// from a template gets its own copy of the code, which it can then
-// change alone: a template is a starting point, not a look the card
-// keeps following.
+// from a template gets its own copy of both, which it can then change
+// alone: a template is a starting point, not a look the card keeps
+// following.
 
 export interface CardTemplate {
   id: string;
@@ -16,126 +16,153 @@ export interface CardTemplate {
   name: string;
   /** The HTML of the card. */
   code: string;
-  /** CSS the card is dressed with, scoped to it when it is rendered. */
+  /** CSS beside the HTML: it is poured in as a style block, scoped to the one card, when a card is made. */
   css?: string;
   /** True for the ones that come with the app. They cannot be changed or removed; saving one makes a copy. */
   builtin?: boolean;
 }
-
-/* The corners of a rounded box, as the sanitizer lists them. */
-const ROUND = 'border-top-left-radius: 8px; border-top-right-radius: 8px;'
-  + ' border-bottom-right-radius: 8px; border-bottom-left-radius: 8px;';
 
 /** The templates that come with the app, in the order they are listed. The clock's classes are the wall's hook: tickClock (wall.ts) fills them every minute. */
 export const BUILTIN_TEMPLATES: CardTemplate[] = [
   {
     id: 'b-note', name: 'note', builtin: true,
     code:
-      '<div style="height: 100%; padding: 8px 10px; background-color: #2b2616;'
-      + ' border-left: 3px solid #d29922;">\n'
-      + '  <h3 style="margin: 0; font-size: 13px; line-height: 1.3; color: #e6edf3;">Note</h3>\n'
-      + '  <p style="margin: 4px 0 0 0; font-size: 12px; line-height: 1.45; color: #c9d1d9;">Write here</p>\n'
+      '<div class="cw-note">'
+      + '  <h3>Note</h3>'
+      + '  <p>Write here</p>'
       + '</div>',
+    css:
+      '.cw-note { height: 100%; padding: 8px 10px; background-color: #2b2616; border-left-width: 3px; border-left-style: solid; border-left-color: #d29922; }'
+      + '.cw-note h3 { margin-top: 0px; margin-right: 0px; margin-bottom: 0px; margin-left: 0px; font-size: 13px; line-height: 1.3; color: #e6edf3; }'
+      + '.cw-note p { margin-top: 4px; margin-right: 0px; margin-bottom: 0px; margin-left: 0px; font-size: 12px; line-height: 1.45; color: #c9d1d9; }',
   },
   {
     id: 'b-news', name: 'news', builtin: true,
     code:
-      '<div style="height: 100%; padding: 8px 10px; border-left: 3px solid #58a6ff;">\n'
-      + '  <div style="display: flex; justify-content: space-between; font-size: 10px; color: #8b949e;">\n'
-      + '    <strong style="color: #58a6ff;">Bingyan</strong><span>2h</span>\n'
-      + '  </div>\n'
-      + '  <h3 style="margin: 2px 0 0 0; font-size: 13px; line-height: 1.3; color: #e6edf3;">What happened</h3>\n'
-      + '  <p style="margin: 4px 0 0 0; font-size: 11px; line-height: 1.45; color: #8b949e;">'
-      + 'The story goes here.</p>\n'
+      '<div class="cw-news">'
+      + '  <div class="cw-news__row"><strong>Bingyan</strong><span>2h</span></div>'
+      + '  <h3>What happened</h3>'
+      + '  <p>The story goes here.</p>'
       + '</div>',
+    css:
+      '.cw-news { height: 100%; padding: 8px 10px; border-left-width: 3px; border-left-style: solid; border-left-color: #58a6ff; }'
+      + '.cw-news__row { display: flex; justify-content: space-between; font-size: 10px; color: #8b949e; }'
+      + '.cw-news__row strong { color: #58a6ff; }'
+      + '.cw-news h3 { margin-top: 2px; margin-right: 0px; margin-bottom: 0px; margin-left: 0px; font-size: 13px; line-height: 1.3; color: #e6edf3; }'
+      + '.cw-news p { margin-top: 4px; margin-right: 0px; margin-bottom: 0px; margin-left: 0px; font-size: 11px; line-height: 1.45; color: #8b949e; }',
   },
   {
     id: 'b-event', name: 'event', builtin: true,
     code:
-      '<div style="height: 100%; display: flex; flex-direction: column; padding: 8px 10px;'
-      + ' border-left: 3px solid #bc8cff;">\n'
-      + '  <span style="font-size: 10px; color: #8b949e;">Fri 19:00</span>\n'
-      + '  <h3 style="margin: 2px 0 0 0; font-size: 13px; line-height: 1.3; color: #e6edf3;">Event</h3>\n'
-      + '  <div style="margin-top: auto; display: flex; align-items: center; gap: 4px;'
-      + ' font-size: 10px; color: #8b949e;">Main hall</div>\n'
+      '<div class="cw-event">'
+      + '  <span>Fri 19:00</span>'
+      + '  <h3>Event</h3>'
+      + '  <div class="cw-event__place">Main hall</div>'
       + '</div>',
+    css:
+      '.cw-event { height: 100%; display: flex; flex-direction: column; padding: 8px 10px; border-left-width: 3px; border-left-style: solid; border-left-color: #bc8cff; }'
+      + '.cw-event > span { font-size: 10px; color: #8b949e; }'
+      + '.cw-event h3 { margin-top: 2px; margin-right: 0px; margin-bottom: 0px; margin-left: 0px; font-size: 13px; line-height: 1.3; color: #e6edf3; }'
+      + '.cw-event__place { margin-top: auto; display: flex; align-items: center; column-gap: 4px; font-size: 10px; color: #8b949e; }',
   },
   {
     id: 'b-number', name: 'number widget', builtin: true,
     code:
-      '<div style="height: 100%; display: flex; flex-direction: column; justify-content: center;'
-      + ' padding: 8px 10px; border-left: 3px solid #3fb950;">\n'
-      + '  <span style="font-size: 10px; color: #8b949e;">Widget</span>\n'
-      + '  <strong style="font-size: 26px; line-height: 1.1; color: #e6edf3;">0</strong>\n'
-      + '  <ul style="margin: 4px 0 0 0; padding-left: 16px; font-size: 11px; line-height: 1.5; color: #8b949e;">\n'
-      + '    <li>one</li>\n    <li>two</li>\n  </ul>\n'
+      '<div class="cw-num">'
+      + '  <span>Widget</span>'
+      + '  <strong>0</strong>'
+      + '  <ul><li>one</li><li>two</li></ul>'
       + '</div>',
+    css:
+      '.cw-num { height: 100%; display: flex; flex-direction: column; justify-content: center; padding: 8px 10px; border-left-width: 3px; border-left-style: solid; border-left-color: #3fb950; }'
+      + '.cw-num > span { font-size: 10px; color: #8b949e; }'
+      + '.cw-num strong { font-size: 26px; line-height: 1.1; color: #e6edf3; }'
+      + '.cw-num ul { margin-top: 4px; margin-right: 0px; margin-bottom: 0px; margin-left: 0px; padding-left: 16px; font-size: 11px; line-height: 1.5; color: #8b949e; }',
   },
   {
     id: 'b-clock', name: 'clock', builtin: true,
     code:
-      '<div style="height: 100%; display: flex; align-items: center; justify-content: center;'
-      + ' border-left: 3px solid #3fb950;">\n'
-      + '  <div class="card__clock" style="display: flex; flex-direction: column; align-items: center;'
-      + ' line-height: 1.15;">\n'
-      + '    <span class="card__clock-time" style="font-size: 30px; font-weight: 700;'
-      + ' color: #e6edf3;">--:--</span>\n'
-      + '    <span class="card__clock-date" style="font-size: 10px; color: #8b949e;"></span>\n'
-      + '  </div>\n'
+      '<div class="cw-clockwrap">'
+      + '  <div class="card__clock">'
+      + '    <span class="card__clock-time">--:--</span>'
+      + '    <span class="card__clock-date"></span>'
+      + '  </div>'
       + '</div>',
+    css:
+      '.cw-clockwrap { height: 100%; display: flex; align-items: center; justify-content: center; border-left-width: 3px; border-left-style: solid; border-left-color: #3fb950; }'
+      + '.card__clock { display: flex; flex-direction: column; align-items: center; line-height: 1.15; }'
+      + '.card__clock-time { font-size: 30px; font-weight: 700; color: #e6edf3; }'
+      + '.card__clock-date { font-size: 10px; color: #8b949e; }',
   },
   {
     id: 'b-big-number', name: 'big number', builtin: true,
     code:
-      '<div style="height: 100%; display: flex; flex-direction: column; justify-content: center;'
-      + ' padding-left: 16px; background-color: #0d1b2a;">\n'
-      + '  <strong style="font-size: 36px; line-height: 1; color: #58a6ff;">42</strong>\n'
-      + '  <span style="margin-top: 5px; font-size: 12px; color: #c9d1d9;">days to go</span>\n'
+      '<div class="cw-big">'
+      + '  <strong>42</strong>'
+      + '  <span>days to go</span>'
       + '</div>',
+    css:
+      '.cw-big { height: 100%; display: flex; flex-direction: column; justify-content: center; padding-left: 16px; background-color: #0d1b2a; }'
+      + '.cw-big strong { font-size: 36px; line-height: 1; color: #58a6ff; }'
+      + '.cw-big span { margin-top: 5px; font-size: 12px; color: #c9d1d9; }',
   },
   {
     id: 'b-quote', name: 'quote', builtin: true,
     code:
-      '<div style="height: 100%; display: flex; flex-direction: column; justify-content: center; padding: 10px 14px;">\n'
-      + '  <p style="margin: 0; font-size: 14px; line-height: 1.45; color: #e6edf3;">'
-      + '<em>Write the quote here. It is the card.</em></p>\n'
-      + '  <p style="margin: 6px 0 0 0; font-size: 11px; color: #8b949e;">who said it</p>\n'
+      '<div class="cw-quote">'
+      + '  <p><em>Write the quote here. It is the card.</em></p>'
+      + '  <p class="cw-quote__by">who said it</p>'
       + '</div>',
+    css:
+      '.cw-quote { height: 100%; display: flex; flex-direction: column; justify-content: center; padding: 10px 14px; }'
+      + '.cw-quote > p { margin-top: 0px; margin-right: 0px; margin-bottom: 0px; margin-left: 0px; font-size: 14px; line-height: 1.45; color: #e6edf3; }'
+      + '.cw-quote__by { margin-top: 6px !important; font-size: 11px; color: #8b949e; }',
   },
   {
     id: 'b-checklist', name: 'checklist', builtin: true,
     code:
-      '<div style="height: 100%; padding: 8px 12px; background-color: #161b22;">\n'
-      + '  <h3 style="margin: 0; font-size: 11px; letter-spacing: 0.06em; color: #58a6ff;">To do today</h3>\n'
-      + '  <ul style="margin: 4px 0 0 0; padding-left: 16px; font-size: 12px; line-height: 1.5; color: #c9d1d9;">\n'
-      + '    <li>One thing</li>\n'
-      + '    <li>Another thing</li>\n'
-      + '    <li>A third</li>\n'
-      + '  </ul>\n'
+      '<div class="cw-todo">'
+      + '  <h3>To do today</h3>'
+      + '  <ul>'
+      + '    <li>One thing</li>'
+      + '    <li>Another thing</li>'
+      + '    <li>A third</li>'
+      + '  </ul>'
       + '</div>',
+    css:
+      '.cw-todo { height: 100%; padding: 8px 12px; background-color: #161b22; }'
+      + '.cw-todo h3 { margin-top: 0px; margin-right: 0px; margin-bottom: 0px; margin-left: 0px; font-size: 11px; letter-spacing: 0.06em; color: #58a6ff; }'
+      + '.cw-todo ul { margin-top: 4px; margin-right: 0px; margin-bottom: 0px; margin-left: 0px; padding-left: 16px; font-size: 12px; line-height: 1.5; color: #c9d1d9; }',
   },
   {
     id: 'b-two-panels', name: 'two panels', builtin: true,
     code:
-      '<div style="height: 100%; display: flex; column-gap: 6px; padding: 6px; background-color: #0d1117;">\n'
-      + `  <div style="flex-grow: 1; padding: 8px; background-color: #161b22; ${ROUND}">\n`
-      + '    <h3 style="margin: 0; font-size: 11px; color: #58a6ff;">Left</h3>\n'
-      + '    <p style="margin: 4px 0 0 0; font-size: 12px; color: #c9d1d9;">What goes here</p>\n'
-      + '  </div>\n'
-      + `  <div style="flex-grow: 1; padding: 8px; background-color: #161b22; ${ROUND}">\n`
-      + '    <h3 style="margin: 0; font-size: 11px; color: #3fb950;">Right</h3>\n'
-      + '    <p style="margin: 4px 0 0 0; font-size: 12px; color: #c9d1d9;">And here</p>\n'
-      + '  </div>\n'
+      '<div class="cw-split">'
+      + '  <div class="cw-split__p">'
+      + '    <h3>Left</h3>'
+      + '    <p>What goes here</p>'
+      + '  </div>'
+      + '  <div class="cw-split__p cw-split__p--r">'
+      + '    <h3>Right</h3>'
+      + '    <p>And here</p>'
+      + '  </div>'
       + '</div>',
+    css:
+      '.cw-split { height: 100%; display: flex; column-gap: 6px; padding: 6px; background-color: #0d1117; }'
+      + '.cw-split__p { flex-grow: 1; padding: 8px; background-color: #161b22; border-top-left-radius: 8px; border-top-right-radius: 8px; border-bottom-right-radius: 8px; border-bottom-left-radius: 8px; }'
+      + '.cw-split__p h3 { margin-top: 0px; margin-right: 0px; margin-bottom: 0px; margin-left: 0px; font-size: 11px; color: #58a6ff; }'
+      + '.cw-split__p p { margin-top: 4px; margin-right: 0px; margin-bottom: 0px; margin-left: 0px; font-size: 12px; color: #c9d1d9; }'
+      + '.cw-split__p--r h3 { color: #3fb950; }',
   },
   {
     id: 'b-mail-me', name: 'mail me', builtin: true,
     code:
-      '<div style="height: 100%; display: flex; align-items: center; justify-content: center;'
-      + ' background-color: #238636;">\n'
-      + '  <a style="color: #ffffff; font-size: 14px; font-weight: 600; text-decoration-line: none;"'
-      + ' href="mailto:me@campus.edu">Write to me</a>\n'
+      '<div class="cw-mail">'
+      + '  <a href="mailto:me@campus.edu">Write to me</a>'
       + '</div>',
+    css:
+      '.cw-mail { height: 100%; display: flex; align-items: center; justify-content: center; background-color: #238636; }'
+      + '.cw-mail a { color: #ffffff; font-size: 14px; font-weight: 600; text-decoration-line: none; }',
   },
 ];
 

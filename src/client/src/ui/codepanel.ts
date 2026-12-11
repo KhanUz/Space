@@ -52,7 +52,7 @@ export interface CodePanelActions {
    * Add a card to my wall from a template. What comes back is the
    * message that says why it was not added, and null once it is.
    */
-  addFromTemplate(template: { name: string; code: string }): string | null;
+  addFromTemplate(template: { name: string; code: string; css?: string }): string | null;
 }
 
 export interface CodePanel {
@@ -196,6 +196,7 @@ export function codePanel(actions: CodePanelActions): CodePanel {
 
   const cardBox = wallCodebox(
     'code-card-shader', 'code-card-shader-status', 8, SHADER_PLACEHOLDER, 'shader for this card',
+    'glsl',
   );
   one<HTMLElement>('code-card-box').append(cardBox.el);
   const cardShaders = shaderChips(
@@ -271,6 +272,7 @@ export function codePanel(actions: CodePanelActions): CodePanel {
 
   const wallBox = wallCodebox(
     'code-wall-shader', 'code-wall-shader-status', 8, SHADER_PLACEHOLDER, 'shader for my wall',
+    'glsl',
   );
   one<HTMLElement>('code-wall-box').append(wallBox.el);
   const wallShaders = shaderChips(
@@ -308,18 +310,25 @@ export function codePanel(actions: CodePanelActions): CodePanel {
   const nameInput = one<HTMLInputElement>('code-template-name');
   const codeBox = wallCodebox(
     'code-template-code', 'code-template-code-status', 8, HTML_PLACEHOLDER, "the template's code",
+    'html',
   );
-  one<HTMLElement>('code-template-box').append(codeBox.el);
+  const cssBox = wallCodebox(
+    'code-template-css', 'code-template-css-status', 5, '.cw-tag { color: #58a6ff; }', "the template's CSS",
+    'css',
+  );
+  one<HTMLElement>('code-template-box').append(codeBox.el, cssBox.el);
   const preview = one<HTMLElement>('code-preview');
 
   /**
    * Draw the preview: the card a template of this code makes, two
-   * cells wide. The HTML is limited to what a card may show
-   * (sanitize.ts); the preview carries a scope id of its own, so the
-   * template's <style> block dresses the preview and nothing else.
+   * cells wide. The HTML and the CSS are limited to what a card may
+   * show (sanitize.ts); the preview carries a scope id of its own, so
+   * the template's CSS dresses the preview and nothing else.
    */
   const drawPreview = (): boolean => {
-    preview.innerHTML = `<div class="card__inner" id="cw-template-preview">${sanitizeHtml(codeBox.input.value, 'cw-template-preview')}</div>`;
+    const css = cssBox.input.value.trim();
+    const wrap = css ? `<style>${css}</style>` : '';
+    preview.innerHTML = `<div class="card__inner" id="cw-template-preview">${sanitizeHtml(codeBox.input.value + wrap, 'cw-template-preview')}</div>`;
     return true;
   };
 
@@ -351,6 +360,7 @@ export function codePanel(actions: CodePanelActions): CodePanel {
     draft.id = template.id;
     nameInput.value = template.name;
     codeBox.set(template.code);
+    cssBox.set(template.css ?? '');
     showEditor();
   };
   /** Start a template from nothing, in place of what the editor holds. */
@@ -358,6 +368,7 @@ export function codePanel(actions: CodePanelActions): CodePanel {
     draft.id = null;
     nameInput.value = '';
     codeBox.set('');
+    cssBox.set('');
     showEditor();
   };
   const templates = templateChips(one<HTMLElement>('code-template-list'), openTemplate, startBlank);
@@ -376,13 +387,17 @@ export function codePanel(actions: CodePanelActions): CodePanel {
    */
   const saveTemplate = () => {
     const code = codeBox.input.value;
+    const css = cssBox.input.value;
     const problem = checkTemplate(code);
     if (problem !== null) {
       complain(problem);
       return;
     }
     const name = nameInput.value.trim() || 'untitled';
-    const saved: CardTemplate = { id: isMine() ? draft.id! : newTemplateId(), name, code };
+    const saved: CardTemplate = {
+      id: isMine() ? draft.id! : newTemplateId(), name, code,
+      css: css.trim() || undefined,
+    };
     const mine = loadTemplates();
     saveTemplates(mine.some((t) => t.id === saved.id)
       ? mine.map((t) => (t.id === saved.id ? saved : t))
@@ -409,12 +424,13 @@ export function codePanel(actions: CodePanelActions): CodePanel {
   /** Add a card to my wall from what the editor holds. The panel closes once the card is on the wall. */
   const addToWall = () => {
     const code = codeBox.input.value;
+    const css = cssBox.input.value;
     const problem = checkTemplate(code);
     if (problem !== null) {
       complain(problem);
       return;
     }
-    const why = actions.addFromTemplate({ name: nameInput.value.trim() || 'untitled', code });
+    const why = actions.addFromTemplate({ name: nameInput.value.trim() || 'untitled', code, css: css.trim() || undefined });
     if (why === null) {
       el.close();
       return;
@@ -425,10 +441,16 @@ export function codePanel(actions: CodePanelActions): CodePanel {
   one<HTMLButtonElement>('code-template-delete').addEventListener('click', deleteTemplate);
   one<HTMLButtonElement>('code-template-add').addEventListener('click', addToWall);
   codeBox.onApply = saveTemplate;
+  cssBox.onApply = saveTemplate;
   codeBox.onChange = () => {
     codeBox.setStatus('');
     // The list itself did not change; only which template the box holds.
     markTemplates();
+    if (page === 'templates') drawPreview();
+    refresh();
+  };
+  cssBox.onChange = () => {
+    cssBox.setStatus('');
     if (page === 'templates') drawPreview();
     refresh();
   };

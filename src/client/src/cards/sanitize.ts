@@ -22,8 +22,8 @@ const ATTRIBUTES = ['class', 'style', 'src', 'alt', 'href', 'title'];
 const URLS = /^(?:mailto:|\/images\/)/i;
 const MAILTO = /^mailto:/i;
 
-/** Users name their own classes with this prefix; the app's classes stay out of reach. The clock classes are the exception: the wall fills a card that carries them (see tickClock in wall.ts). */
-const CLASS_NAME = /^(?:cw-[a-z0-9-]*|card__clock(?:-time|-date)?)$/i;
+/** Users name their own classes with this prefix; the app's classes stay out of reach. Names may carry the same letters, digits, dashes and underscores the CSS side accepts (sanitizeStyle keeps `cw-[\w-]*` selectors), so the markup and its styles can agree. The clock classes are the exception: the wall fills a card that carries them (see tickClock in wall.ts). */
+const CLASS_NAME = /^(?:cw-[\w-]*|card__clock(?:-time|-date)?)$/i;
 
 const SIDES = ['top', 'right', 'bottom', 'left'];
 const CORNERS = ['top-left', 'top-right', 'bottom-right', 'bottom-left'];
@@ -126,20 +126,22 @@ export function sanitizeStyle(css: string, scope: string): string {
   const out: string[] = [];
   /**
    * A selector is kept when every word it names is one a card may name:
-   * an element of the allowlist, a `cw-` class, or a pseudo-class over
-   * those. The universal selector, attribute selectors and strings stay
-   * out, as do the pseudo-functions (`:not(`, `:is(`, …) that could
-   * carry a selector past this word check, and pseudo-elements. The
-   * scope id itself is added by the prefixing, so naming it is refused.
+   * an element of the allowlist, a `cw-` class, a `card__clock` hook
+   * class (the wall fills such a card; the same exception the class
+   * attribute makes), or a pseudo-class over those. The universal
+   * selector, attribute selectors and strings stay out, as do the
+   * pseudo-functions (`:not(`, `:is(`, …) that could carry a selector
+   * past this word check, and pseudo-elements. The scope id itself is
+   * added by the prefixing, so naming it is refused.
    */
   const keepSelector = (sel: string): boolean => {
     if (sel.includes('*') || sel.includes('[') || sel.includes('"') || sel.includes("'")) return false;
     if (/:not\(|:is\(|:where\(|:has\(|::/i.test(sel)) return false;
     const tags = new Set(TAGS);
-    return [...sel.matchAll(/[A-Za-z-][\w-]*/g)].every(([word]) => {
+    return [...sel.matchAll(/[A-Za-z_][\w-]*/g)].every(([word]) => {
       if (word === scope) return false;
       if (tags.has(word.toLowerCase())) return true;
-      return /^cw-[\w-]*$/i.test(word);
+      return /^cw-[\w-]*$/i.test(word) || /^card__clock(?:-time|-date)?$/i.test(word);
     });
   };
   const keepDecl = (decl: CSSStyleDeclaration, name: string): string | null => {

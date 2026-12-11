@@ -59,7 +59,10 @@ export interface GridRecord extends GridRow {
 /** Public-world bounds; homes are spread by spiral search inside it. */
 export const WORLD_EXTENT = 10000;
 
-/** MVP card span cap; the client layout cap is wider, the server keeps 4×3. */
+/**
+ * The largest card the server accepts, 4 × 3 cells. A card on a user's
+ * own wall is kept by the browser and has no limit.
+ */
 export const SERVER_MAX_CARD_W = Math.min(4, MAX_CARD_W);
 export const SERVER_MAX_CARD_H = Math.min(3, MAX_CARD_H);
 

@@ -13,6 +13,10 @@ export const CELL_SHAPE: CellShape = 'rectangle';
 export const CELL_W = CELL * 1.618; // ≈ 162
 export const CELL_H = CELL;         // 100
 
-/** Largest card, in cells. A selection is cut to this when it is dragged or resized. */
+/**
+ * In cells: the numbers the server's own card limit is taken from (see
+ * SERVER_MAX_CARD in cards.ts). On your own wall a card has no size
+ * limit, and neither has the selection it is made from.
+ */
 export const MAX_CARD_W = 10;
 export const MAX_CARD_H = 5;

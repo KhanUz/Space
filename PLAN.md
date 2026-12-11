@@ -11,7 +11,7 @@ SQLite / `DATA_DIR` / no second container.
 
 - **Product:** Today Wall — a spatial campus wall. Public wall (news, events, expiring comments) when zoomed out; private wall (widgets, notes, photos, adaptive HTML themes) at the user's home coordinates; friend groups get shared grids. Full spec in `idea.md`.
 - **Deadlines:** submission opens **Dec 11**, repo must be pushed by **Dec 12, 24:00**. Booth demo **Dec 13, 14:30**. Today is **Dec 8** — 4 working days.
-- **Deliverable:** a public GitHub repo that runs from the root `README.md` instructions, and a two-phone booth demo.
+- **Deliverable:** a public GitHub repo that runs from the root `README.md` instructions, and a two-machine booth demo (PC only: a mouse and a keyboard, no touch).
 - **Post-hackathon:** development continues (Phase 2, §8). Architecture choices favor a clean upgrade path over one-shot shortcuts.
 
 ### Required repository layout (competition rule)
@@ -158,13 +158,13 @@ Checked so far in headless Chrome 158, on both render paths: the five public car
 
 ### M6 — Deploy, docs, rehearsal (Dec 12)
 
-1. `Dockerfile` (multi-stage; compose file with mongo) — deploy to user's server, verify from a phone on **mobile data**.
+1. `Dockerfile` (multi-stage; compose file with mongo) — deploy to user's server, verify from a second PC on the LAN.
 2. `scripts/seed.mjs`: alice/bob (PIN 1234), a group with notes+photos, 5 public comments (one expiring in 2 min), news cards from cache/fixtures.
 3. Docs final: root `README.md` (deploy: local + Docker + env vars), `src/README.md` (实现说明: architecture, render paths, permission model, socket protocol, integration registry), `product/README.md` (PRD from `idea.md` + user flow), `product/demo.md` (60-second booth script + hotspot fallback + pre-flight checklist).
 4. Load check: 500 seeded cards, pan FPS and snapshot latency (<150ms) recorded in `DECISIONS.md`; fix only the worst offender.
 5. Submit before 24:00.
 
-**Done when:** fresh clone + `docker compose up` works with only env vars; two phones run the full demo scenario; repo pushed; submission link ready.
+**Done when:** fresh clone + `docker compose up` works with only env vars; two PCs run the full demo scenario; repo pushed; submission link ready.
 
 ## 6. Contracts — write these first, then parallelize
 
@@ -250,7 +250,7 @@ Client→server: `join {gridIds}` (≤20), `leave {gridIds}`. Server→client (p
 ## 7. Cut list (in order, if behind)
 
 Cut freely: custom-HTML editor (keep templates) → integrations proxy UI (keep builtins) → export as PNG → class/mark widgets → admin UI (keep report endpoint + SQL check) → reactions.
-Never cut: live two-user sync, expiry, permission tests, selection+merge, html-in-canvas native path with fallback, QR invite + glow, touch support, phone deployment check, the three required docs.
+Never cut: live two-user sync, expiry, permission tests, selection+merge, html-in-canvas native path with fallback, QR invite + glow, the two-machine deployment check, the three required docs. (Touch support and the phone check moved to Phase 2: the demo is PC only.)
 
 ## 8. Phase 2 — after the hackathon (not in MVP budget)
 

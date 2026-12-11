@@ -1,28 +1,28 @@
 import { Camera, isControl } from './camera';
 import { SpatialIndex, cellAt, type Entity } from './spatial';
-import { CELL_W, CELL_H, MAX_CARD_W, MAX_CARD_H } from '../../shared/coords';
+import { CELL_W, CELL_H } from '../../shared/coords';
 import { Spaces } from './spaces';
-import { Dock, wallCodebox } from './hud';
-import type { CodeBox } from './codebox';
+import { Dock } from './hud';
 import {
-  publicLayout, loadPrivateLayout, savePrivateLayout, moveCard, resizeCard,
+  publicLayout, loadPrivateLayout, savePrivateLayout, moveCard, resizeCard, stretchCard,
   cardRecordToLayout,
-  CARD_PALETTE,
+  setCardCode, freeSpot,
   type LayoutCard,
+  type CardEdges,
 } from './layouts';
 import {
-  rectBetween, resizeRect, rectLabel, singleCell, placeHtml, touchesCard, type CellRect,
+  rectHull, rectLabel, singleCell, placeHtml, touchesCard, type CellRect,
 } from './selection';
-import { cardClassName, cardMarkup } from './templates';
+import { cardClassName, cardMarkup, clockFace } from './templates';
 import { sanitizeHtml } from './sanitize';
+import { splitShaders, compileEffect, shaderAnimates, loadWallShader, saveWallShader } from './shaders';
 import { WallGL, type CardDraw } from './gl';
 import { EffectManager, type EffectFrame } from './effects';
 import { ServerLink, objectToStrings, type SchedulePayload } from './server';
 import type { CardRecord } from '../../shared/cards.ts';
-import {
-  CARD_SHADER_EXAMPLE, WALL_SHADER_EXAMPLE, SHADER_PRESETS, splitShaders, compileEffect,
-  loadWallShader, saveWallShader, shaderAnimates,
-} from './shaders';
+import { editWindow, type EditWindow, type EditWindowProblem } from './editwindow';
+import { codePanel, type CodePanel } from './codepanel';
+import { showModalDismissing } from './dialog';
 
 // Two separate walls on one canvas: a public wall with an admin-set
 // layout, and a private wall the user edits. Spaces decides which one is
@@ -75,12 +75,28 @@ interface CardElement {
   placedAt: string;
 }
 
-/** Largest card span in cells; keep in step with resizeCard(). */
-const MAX_SPAN_X = MAX_CARD_W;
-const MAX_SPAN_Y = MAX_CARD_H;
-
 /** localStorage flag: the welcome overlay was dismissed. */
 const SEEN_KEY = 'todaywall.welcomed';
+
+/** localStorage key: the wall's mode, 'edit' or 'view'. */
+const MODE_KEY = 'todaywall.mode';
+
+/** The mode kept from the last visit, edit when there is none. */
+function loadWallMode(): 'edit' | 'view' {
+  try {
+    return localStorage.getItem(MODE_KEY) === 'view' ? 'view' : 'edit';
+  } catch {
+    return 'edit';
+  }
+}
+
+function saveWallMode(mode: 'edit' | 'view'): void {
+  try {
+    localStorage.setItem(MODE_KEY, mode);
+  } catch {
+    /* non-fatal */
+  }
+}
 
 /** Dark fade over the cut to another space, so the switch is not abrupt (ms). */
 const FADE_MS = 260;
@@ -112,20 +128,34 @@ export class Wall {
   private publicCards: LayoutCard[] = publicLayout();
   private hover: string | null = null;
   private dragging: { id: string; offCx: number; offCy: number } | null = null;
+  /**
+   * A card being resized by one of its edges or corners: the pointer
+   * dragging it, and the edges that follow the pointer.
+   */
+  private resizing: { id: string; pointerId: number; edges: CardEdges } | null = null;
   /** The cells chosen on the private wall: where "put HTML" puts it. */
   private selection: CellRect | null = null;
-  /** A selection being dragged out: the cell where the drag began, and its pointer. */
-  private marquee: { pointerId: number; anchor: { x: number; y: number } } | null = null;
-  private htmlInput!: HTMLTextAreaElement;
+  /**
+   * A selection being dragged out with the middle button: the pointer
+   * dragging it, and what the press took — the card under the pointer,
+   * whole, or the one cell there if it was empty.
+   */
+  private marquee: { pointerId: number; home: CellRect } | null = null;
+  /**
+   * How far the largest card on the wall extends, in world units. A
+   * card is found by the cell of its top-left corner, so this is how
+   * far past the viewport a card can start and still reach into it
+   * (see visibleCards).
+   */
+  private reach = { x: 0, y: 0 };
+  /**
+   * The mode the wall answers in: edit, everything; view, nothing but
+   * pan and zoom. Picked in the settings popover and kept across reloads,
+   * so a wall set out as a poster stays one.
+   */
+  private mode: 'edit' | 'view' = 'edit';
   private server = new ServerLink();
-  private putButton!: HTMLButtonElement;
-  private colsInput!: HTMLInputElement;
-  private rowsInput!: HTMLInputElement;
-  private cardShaderBox!: CodeBox;
-  private cardShaderInput!: HTMLTextAreaElement;
-  private wallShaderBox!: CodeBox;
-  private wallShaderInput!: HTMLTextAreaElement;
-  /** The dock: the pill and popovers that replaced the dev panel. */
+  /** The dock: the pill and its popovers. */
   private dock!: Dock;
   /** The status pill's idle timer. */
   private idleTimer: number | undefined;
@@ -178,6 +208,9 @@ export class Wall {
     this.spaces = new Spaces(this.cam, () => this.onSpaceChange());
     this.cam.onUserZoom = (dir) => this.spaces.userZoom(dir);
     this.privateCards = loadPrivateLayout();
+    // The mode outlasts a reload: a wall arranged as a poster stays one.
+    this.mode = loadWallMode();
+    if (this.mode === 'view') this.stage.classList.add('is-viewing');
     // The server is the source of truth for the public wall; joining is
     // fire and forget, the wall renders the demo layout until it answers.
     this.attachServer();
@@ -434,6 +467,13 @@ export class Wall {
     }));
     this.index = new SpatialIndex<Block>();
     for (const b of this.blocks) this.index.insert(b);
+    this.reach = this.blocks.reduce(
+      (far, b) => ({
+        x: Math.max(far.x, b.card.wCells * CELL_W),
+        y: Math.max(far.y, b.card.hCells * CELL_H),
+      }),
+      { x: 0, y: 0 },
+    );
     this.syncCardElements();
     // The cards were laid out at the current step; recorded here, so the
     // loop's step compare does not ask for a second rebuild right away.
@@ -555,6 +595,7 @@ export class Wall {
 
   private onSpaceChange(): void {
     this.dragging = null;
+    this.resizing = null;
     // A selection of the wall just left says nothing about the wall shown now.
     this.marquee = null;
     this.closeCellMenu();
@@ -566,23 +607,47 @@ export class Wall {
     this.rebuildIndex();
     const wallShader = loadWallShader(this.spaces.current);
     this.setWallShader(wallShader, false);
-    this.wallShaderBox.set(wallShader ?? '');
     this.litDock();
-    this.updateHtmlBox();
   }
 
-  /** The dock mirrors the space shown, and where its items answer. */
+  /** The dock mirrors the space shown, and the mode it answers in. */
   private litDock(): void {
     this.dock.litSpace(this.spaces.current);
-    this.dock.enabled(this.spaces.current === 'private');
+    this.dock.settings.sync(this.mode);
+    // The stage class carries the mode to the CSS: no grab cursors or
+    // drawn affordances on a wall that cannot be changed.
+    this.stage.classList.toggle('is-viewing', this.mode === 'view');
+  }
+
+  /** The mode the settings popover set. Edit brings the tools back. */
+  private setMode(mode: 'edit' | 'view'): void {
+    if (mode === this.mode) return;
+    this.mode = mode;
+    saveWallMode(mode);
+    // A mode switch ends any gesture halfway through it.
+    this.dragging = null;
+    this.resizing = null;
+    this.marquee = null;
+    this.closeCellMenu();
+    this.setSelection(null);
+    this.cam.locked = false;
+    // The cursor is not recomputed in view mode, so a grip's cursor
+    // must not outlive the mode that showed it.
+    this.stage.style.cursor = 'default';
+    this.litDock();
+    this.showReadout();
+    this.toast(mode === 'view' ? 'view mode: the wall is a poster' : 'edit mode: the wall answers');
   }
 
   /**
-   * Give the wall shown a shader. The text is compiled at once, so a
-   * shader that does not compile is refused with the compiler's message
-   * and the wall keeps the shader it had.
+   * Give a wall a shader. The text is compiled at once, so a shader
+   * that does not compile is refused with the compiler's message and
+   * the wall keeps the shader it had. The shader is for `space`, which
+   * is the wall shown unless said otherwise: the code panel writes the
+   * shader of my wall from wherever it is opened, and that wall takes
+   * it up when it is shown (onSpaceChange).
    */
-  private setWallShader(code: string | null, save: boolean): { error?: string } {
+  private setWallShader(code: string | null, save: boolean, space: string = this.spaces.current): { error?: string } {
     const programs: WebGLProgram[] = [];
     if (code !== null) {
       for (const part of splitShaders(code)) {
@@ -594,12 +659,18 @@ export class Wall {
         programs.push(result.program);
       }
     }
-    for (const p of this.wallPrograms) this.gl.releaseProgram(p);
-    this.wallPrograms = programs;
-    this.wallShaderCode = programs.length > 0 ? code : null;
-    this.wallAnimates = shaderAnimates(code ?? '');
-    if (save) saveWallShader(this.spaces.current, this.wallShaderCode);
-    this.markDirty();
+    const kept = programs.length > 0 ? code : null;
+    if (space === this.spaces.current) {
+      for (const p of this.wallPrograms) this.gl.releaseProgram(p);
+      this.wallPrograms = programs;
+      this.wallShaderCode = kept;
+      this.wallAnimates = shaderAnimates(code ?? '');
+      this.markDirty();
+    } else {
+      // Only the check was wanted: no card is drawn with these.
+      for (const p of programs) this.gl.releaseProgram(p);
+    }
+    if (save) saveWallShader(space, kept);
     return {};
   }
 
@@ -626,6 +697,11 @@ export class Wall {
   private attachPointer(): void {
     const stage = this.stage;
 
+    // Where the pointer is on the canvas, in its own pixels.
+    const local = (ev: { clientX: number; clientY: number }) => {
+      const rect = this.canvas.getBoundingClientRect();
+      return { x: ev.clientX - rect.left, y: ev.clientY - rect.top };
+    };
     const cellOf = (ev: { clientX: number; clientY: number }) => {
       const rect = this.canvas.getBoundingClientRect();
       const w = this.cam.screenToWorld(ev.clientX - rect.left, ev.clientY - rect.top);
@@ -638,9 +714,49 @@ export class Wall {
           c.y >= b.card.cy && c.y < b.card.cy + b.card.hCells,
       ) ?? null;
 
+    // The grips are a thin strip along each edge of a card, and the
+    // squares where two strips meet at a corner. The strip is thin, so
+    // the rest of the card is left to drag the card by. It is measured
+    // in screen pixels, so it is as wide at any zoom, and it is never
+    // wider than a third of the card: a small card keeps a middle.
+    const strip = window.matchMedia('(pointer: coarse)').matches ? 16 : 6;
+    const handleAt = (p: { x: number; y: number }): { card: LayoutCard; edges: CardEdges } | null => {
+      if (this.spaces.current !== 'private' || this.mode === 'view') return null;
+      const { zoom } = this.cam;
+      for (const { card } of this.blocks) {
+        const at = this.cam.worldToScreen(card.cx * CELL_W, card.cy * CELL_H);
+        const w = card.wCells * CELL_W * zoom;
+        const h = card.hCells * CELL_H * zoom;
+        if (p.x < at.x || p.x > at.x + w || p.y < at.y || p.y > at.y + h) continue;
+        const gx = Math.min(strip, w / 3);
+        const gy = Math.min(strip, h / 3);
+        const edges: CardEdges = {
+          left: p.x < at.x + gx,
+          right: p.x > at.x + w - gx,
+          top: p.y < at.y + gy,
+          bottom: p.y > at.y + h - gy,
+        };
+        return edges.left || edges.right || edges.top || edges.bottom ? { card, edges } : null;
+      }
+      return null;
+    };
+    // The cursor over a grip says which way it pulls.
+    const cursorFor = (e: CardEdges): string => {
+      const across = e.left || e.right;
+      const down = e.top || e.bottom;
+      if (across && down) return e.left === e.top ? 'nwse-resize' : 'nesw-resize';
+      return across ? 'ew-resize' : 'ns-resize';
+    };
+
     stage.addEventListener('pointermove', (e) => {
+      // A poster does not answer: no selection, no hover, no drag cursor.
+      // (Pan still works, because the camera path never reads the mode.)
+      if (this.mode === 'view') return;
       if (this.marquee?.pointerId === e.pointerId) {
-        this.setSelection(rectBetween(this.marquee.anchor, cellOf(e)));
+        // The selection reaches from what the press took to the cell
+        // under the pointer, and as far as the pointer goes.
+        const c = cellOf(e);
+        this.setSelection(rectHull(this.marquee.home, singleCell(c.x, c.y)));
         return;
       }
       if (this.dragging) {
@@ -656,45 +772,96 @@ export class Wall {
         }
         return;
       }
+      if (this.resizing?.pointerId === e.pointerId) {
+        // The dragged edges follow the pointer from cell to cell and the
+        // others stay. The card is laid out and drawn again at every
+        // size on the way, and the outline around it follows.
+        const { id, edges } = this.resizing;
+        const next = stretchCard(this.privateCards, id, edges, cellOf(e));
+        if (next !== this.privateCards) {
+          this.privateCards = next;
+          savePrivateLayout(next);
+          this.rebuildIndex();
+          const card = next.find((c) => c.id === id)!;
+          this.setSelection({ x: card.cx, y: card.cy, w: card.wCells, h: card.hCells });
+        }
+        return;
+      }
       if (e.buttons !== 0) return; // panning
-      const block = blockAt(cellOf(e));
-      this.setHover(block?.card.id ?? null);
-      stage.style.cursor = block
-        ? (this.spaces.current === 'private' ? 'grab' : 'pointer')
-        : 'default';
+      const grip = handleAt(local(e));
+      const block = grip ? null : blockAt(cellOf(e));
+      this.setHover(grip?.card.id ?? block?.card.id ?? null);
+      // An edge or corner reads as the grip it is; the rest of a card
+      // as something to grab.
+      stage.style.cursor = grip
+        ? cursorFor(grip.edges)
+        : block
+          ? (this.spaces.current === 'private' ? 'grab' : 'pointer')
+          : 'default';
     });
 
     // Where the pointer went down. A press that then moved is a pan, a
     // card drag or a selection, and must not also count as a click on a cell.
     let downAt: { x: number; y: number; button: number } | null = null;
 
+    // Capture keeps a gesture running while the pointer leaves the stage.
+    // A synthetic or already-ended pointer has none to capture, which is
+    // fine: the gesture lives in the state set above, not in the capture.
+    const hold = (id: number) => {
+      try { stage.setPointerCapture(id); } catch { /* no active pointer */ }
+    };
+    const letGo = (id: number) => {
+      try { stage.releasePointerCapture(id); } catch { /* not captured */ }
+    };
+
     stage.addEventListener('pointerdown', (e) => {
       downAt = { x: e.clientX, y: e.clientY, button: e.button };
       // The camera pans with the left button, so a press on a control
       // inside a card is left to the control. A middle-drag selects.
-      if (this.spaces.current !== 'private') return;
+      if (this.spaces.current !== 'private' || this.mode === 'view') return;
       if (e.button === 1) {
         e.preventDefault();
-        this.marquee = { pointerId: e.pointerId, anchor: cellOf(e) };
-        this.setSelection(singleCell(this.marquee.anchor.x, this.marquee.anchor.y));
-        stage.setPointerCapture(e.pointerId);
+        // The press selects then and there: the card under the pointer,
+        // whole, or the one cell there if it is empty. A drag grows that
+        // selection to follow the pointer.
+        const c = cellOf(e);
+        const pressed = blockAt(c)?.card;
+        const home: CellRect = pressed
+          ? { x: pressed.cx, y: pressed.cy, w: pressed.wCells, h: pressed.hCells }
+          : singleCell(c.x, c.y);
+        this.marquee = { pointerId: e.pointerId, home };
+        this.setSelection(home);
+        hold(e.pointerId);
         return;
       }
       if (e.button !== 0 || isControl(e.target)) return;
+      const grip = handleAt(local(e));
+      // An edge or corner resizes the card; anywhere else on it drags it.
+      if (grip) {
+        e.preventDefault();
+        this.resizing = { id: grip.card.id, pointerId: e.pointerId, edges: grip.edges };
+        // The outline and its size tag follow the card through the drag.
+        this.setSelection({
+          x: grip.card.cx, y: grip.card.cy, w: grip.card.wCells, h: grip.card.hCells,
+        });
+        this.cam.locked = true; // the card changes shape, not the view
+        stage.style.cursor = cursorFor(grip.edges);
+        hold(e.pointerId);
+        return;
+      }
       const c = cellOf(e);
       const block = blockAt(c);
       if (!block) return;
       const { card } = block;
       this.dragging = { id: card.id, offCx: c.x - card.cx, offCy: c.y - card.cy };
       this.cam.locked = true; // the card moves, not the camera
-      stage.setPointerCapture(e.pointerId);
+      hold(e.pointerId);
     });
 
     const endMarquee = (e: PointerEvent) => {
       if (this.marquee?.pointerId !== e.pointerId) return;
       this.marquee = null;
-      stage.releasePointerCapture?.(e.pointerId);
-      this.updateHtmlBox();
+      letGo(e.pointerId);
     };
     stage.addEventListener('pointerup', endMarquee);
     stage.addEventListener('pointercancel', endMarquee);
@@ -703,7 +870,7 @@ export class Wall {
       if (e.touches.length > 1 && this.marquee) {
         const { pointerId } = this.marquee;
         this.marquee = null;
-        stage.releasePointerCapture?.(pointerId);
+        letGo(pointerId);
       }
     });
 
@@ -711,15 +878,24 @@ export class Wall {
       if (!this.dragging) return;
       this.dragging = null;
       this.cam.locked = false;
-      stage.releasePointerCapture?.(e.pointerId);
+      letGo(e.pointerId);
       this.markDirty();
     };
     stage.addEventListener('pointerup', endDrag);
     stage.addEventListener('pointercancel', endDrag);
+    // A resize drag ends the same way a move drag does.
+    const endResize = (e: PointerEvent) => {
+      if (this.resizing?.pointerId !== e.pointerId) return;
+      letGo(e.pointerId);
+      this.endResize();
+    };
+    stage.addEventListener('pointerup', endResize);
+    stage.addEventListener('pointercancel', endResize);
 
-    // Double-click grows a card by one cell each way.
+    // Double-click grows a card by one cell each way — in edit mode. In
+    // view mode it is only two clicks, which do nothing there.
     stage.addEventListener('dblclick', (e) => {
-      if (this.spaces.current !== 'private') return;
+      if (this.spaces.current !== 'private' || this.mode === 'view') return;
       const block = blockAt(cellOf(e));
       if (!block) return;
       const { card } = block;
@@ -730,11 +906,11 @@ export class Wall {
       this.rebuildIndex();
     });
 
-    // What a click at a cell opens the menu on: a click inside the
-    // selection already on the wall keeps that selection — the menu
-    // works on it (add fills it whole); any other click selects the
-    // cell or the card under the pointer and opens the menu on that.
-    // The card under the pointer is what view and delete aim at.
+    // What the menu (a right click's) works on: a right click inside the
+    // selection already on the wall keeps that selection — a new card
+    // fills it whole; any other one takes the cell under the pointer, or
+    // the whole card there. The card under the pointer is what view and
+    // delete aim at, and what edit edits.
     const menuTarget = (c: { x: number; y: number }): { rect: CellRect; block: Block | null } => {
       const block = blockAt(c);
       const sel = this.selection;
@@ -749,42 +925,51 @@ export class Wall {
       return { rect, block };
     };
 
-    // A left click that stayed in place opens the cell menu at the cell.
+    // A left click that stayed in place selects nothing. It leaves no
+    // selection on the wall, and clears one made with the middle button,
+    // which is the button that picks cells. It opens no menu either,
+    // since the menu answers a right click — so a click on a cell or a
+    // card is not answered by one. In view mode a click is only a click:
+    // a card is opened for reading from the menu, in either mode, and
+    // never by clicking it.
     stage.addEventListener('click', (e) => {
       const moved = downAt && Math.hypot(e.clientX - downAt.x, e.clientY - downAt.y) > 4;
       const button = downAt?.button;
       downAt = null;
       if (moved || button !== 0) return;
-      if (this.spaces.current !== 'private') return;
-      const c = cellOf(e);
-      const { rect, block } = menuTarget(c);
-      this.setSelection(rect);
-      this.openCellMenu(c, rect, block?.card ?? null, e.clientX, e.clientY);
-      this.updateHtmlBox();
+      if (this.spaces.current !== 'private' || this.mode === 'view') return;
+      this.setSelection(null);
     });
 
-    // A right click opens the same menu at the pointer, and the
-    // browser's own menu is kept out of the canvas. A right click on a
+    // A right click opens the menu at the pointer, and the browser's
+    // own menu is kept out of the canvas. A right click on a
     // control inside a card keeps the native menu (a link is still a
     // link), and one on the menu itself changes nothing. On the public
-    // wall, which is read-only, the native menu stays (copying text).
+    // wall the native menu stays: copying text is reading, and that is
+    // all it offers. A wall in view mode is a poster, and its menu
+    // offers the one thing a poster can do, `view`, over a card; a right
+    // click on an empty cell keeps the native menu there.
     stage.addEventListener('contextmenu', (e) => {
       if (this.menu && this.menu.contains(e.target as Node)) {
         e.preventDefault();
         return;
       }
       if (isControl(e.target) || this.spaces.current !== 'private') return;
-      e.preventDefault();
+      const poster = this.mode === 'view';
       const c = cellOf(e);
       const { rect, block } = menuTarget(c);
-      this.setSelection(rect);
+      if (poster && !block) return;
+      e.preventDefault();
+      // A poster has no selection: its menu works on the card clicked.
+      if (!poster) this.setSelection(rect);
       this.openCellMenu(c, rect, block?.card ?? null, e.clientX, e.clientY);
-      this.updateHtmlBox();
     });
 
-    // Escape drops the menu first, then the selection.
+    // Escape drops the menu first, then the selection. The edit window
+    // answers Escape itself and keeps the selection it was opened on.
     window.addEventListener('keydown', (e) => {
-      if (e.key !== 'Escape' || e.target === this.htmlInput) return;
+      if (e.key !== 'Escape') return;
+      if (this.editWin.el.open) return;
       if (this.closeCellMenu()) return;
       this.setSelection(null);
     });
@@ -794,7 +979,10 @@ export class Wall {
       if (!this.menu || this.menu.contains(e.target as Node)) return;
       this.closeCellMenu();
     });
-    window.addEventListener('blur', () => this.closeCellMenu());
+    window.addEventListener('blur', () => {
+      this.closeCellMenu();
+      if (this.resizing) this.endResize();
+    });
     // A double-click grows the card that was clicked; a menu left open
     // over it would work on a stale rectangle, so it goes.
     stage.addEventListener('dblclick', () => this.closeCellMenu());
@@ -803,12 +991,35 @@ export class Wall {
     // space-change path itself (see onSpaceChange).
   }
 
+  /** The drag along an edge or corner is over: the card keeps its new size. */
+  private endResize(): void {
+    const card = this.resizing && this.privateCards.find((c) => c.id === this.resizing!.id);
+    this.resizing = null;
+    this.cam.locked = false;
+    // The outline was the drag's, so the resized card now stands on its
+    // own, and its cells are not left as a target for putting HTML.
+    this.setSelection(null);
+    this.markDirty();
+    if (card) this.toast(`${card.label} is now ${card.wCells} × ${card.hCells}`);
+  }
+
   /**
-   * The menu a left click on the private wall opens: actions that follow
-   * what the click hit. It is a plain element over the stage so it can
-   * never be captured by the canvas's painting.
+   * The menu a right click on the private wall opens, over the stage so
+   * it can never be captured by the canvas's painting. `edit` opens the
+   * edit window: on the cells of the rectangle when they are empty,
+   * which adds a card there, and on the card under the click, which it
+   * edits where it is. Over a card there are `view` and `delete` too. A
+   * wall in view mode is a poster: its menu has `view` alone, over a
+   * card, since nothing else can be done there. A card is made larger
+   * or smaller by dragging an edge or a corner of it, not from here.
    */
   private menu: HTMLElement | null = null;
+
+  /** The edit window, opened by the menu's `edit` (see editwindow.ts). */
+  private editWin!: EditWindow;
+
+  /** The panel `code` in the settings popover opens (codepanel.ts). */
+  private codePanel!: CodePanel;
 
   /** Close the cell menu; true when there was one to close. */
   private closeCellMenu(): boolean {
@@ -818,7 +1029,10 @@ export class Wall {
     return true;
   }
 
-  /** The kinds the palette offers, for the menu's add list. */
+  /**
+   * The menu for a rectangle of the wall: `edit` in edit mode, and what
+   * the card under the click can ask for.
+   */
   private openCellMenu(
     cell: { x: number; y: number },
     rect: CellRect,
@@ -830,42 +1044,41 @@ export class Wall {
     const menu = document.createElement('div');
     menu.className = 'cell-menu';
     // Empty cells can take a new card; anything under the click can be
-    // viewed or cleared. Both can be true for a selection over several
-    // cards and one empty cell.
+    // edited, viewed or cleared. Both can be true for a selection over
+    // several cards and one empty cell.
     const occupied = card !== null;
+    // A poster, a wall in view mode, changes nothing: its menu leaves
+    // out edit and delete.
+    const poster = this.mode === 'view';
     const actions: string[] = [];
-    // Adding: the palette kinds as one folded list, unfolded by the
-    // "add" flyout. A new card takes the whole rect (the card the click
-    // hit, or the cells picked with the middle button).
-    actions.push(`<div class="cell-menu__add">
-      <button type="button" class="cell-menu__head">add</button>
-      <div class="cell-menu__kinds">${
-        CARD_PALETTE.map((p) =>
-          `<button type="button" class="cell-menu__kind" data-kind="${p.kind}" data-look="${p.data.look ?? ''}" data-name="${p.name}" title="${p.hint}">
-            <span class="hud-palette__chip hud-palette__chip--${p.kind}"></span>${p.name}
-          </button>`).join('')
-      }</div>
-    </div>`);
+    if (!poster) {
+      // On empty cells a new card takes the whole rect (the cells picked
+      // with the middle button), and on a card the window edits that card.
+      actions.push('<button type="button" class="cell-menu__edit" data-act="edit">edit</button>');
+    }
     if (occupied) {
-      actions.push(`<button type="button" class="cell-menu__act" data-act="view">view</button>`);
-      actions.push(`<button type="button" class="cell-menu__act" data-act="delete">delete</button>`);
+      actions.push('<button type="button" class="cell-menu__act" data-act="view">view</button>');
+      if (!poster) {
+        actions.push('<button type="button" class="cell-menu__act" data-act="delete">delete</button>');
+      }
     }
     menu.innerHTML = actions.join('');
-    // The add flyout opens upwards when the menu sits near the bottom
-    // of the screen (the dock's corner of the wall).
-    menu.classList.add('cell-menu--up');
-    // add: a kind click creates a card of the whole rect's size.
-    for (const kindButton of menu.querySelectorAll<HTMLButtonElement>('.cell-menu__kind')) {
-      kindButton.addEventListener('click', () => {
-        this.closeCellMenu();
-        const spec = CARD_PALETTE.find(
-          (p) => p.kind === kindButton.dataset.kind &&
-            (kindButton.dataset.name === '' || p.name === kindButton.dataset.name),
-        );
-        if (!spec) return;
-        this.addCardOfKind(spec.kind, kindButton.dataset.name ?? '', rect);
-      });
-    }
+    // edit: the window works on what the menu was opened on — the card
+    // under the click, which it edits where that card is, or else the
+    // rectangle, which a new card fills. Both are handed over here,
+    // before anything can change the selection. The click is kept from
+    // the stage, which would clear the selection it just made: the
+    // cells stay marked while the window is open.
+    const edit = menu.querySelector<HTMLButtonElement>('[data-act="edit"]');
+    edit?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.closeCellMenu();
+      // The shader of the wall shown goes with it, for the window's
+      // whole-wall page.
+      this.editWin.show(card
+        ? { card, rect: { x: card.cx, y: card.cy, w: card.wCells, h: card.hCells } }
+        : { card: null, rect }, this.wallShaderCode ?? '');
+    });
     const view = menu.querySelector<HTMLButtonElement>('[data-act="view"]');
     view?.addEventListener('click', () => {
       this.closeCellMenu();
@@ -933,7 +1146,6 @@ export class Wall {
     if (same) return;
     this.selection = rect;
     this.showReadout();
-    this.updateHtmlBox();
     this.markDirty();
   }
 
@@ -949,162 +1161,10 @@ export class Wall {
   // ---- HUD ----
 
   private buildHud(): void {
-    // The wall builds and owns every control; the dock places them in
-    // its popovers and lights the active space. The ids are the ones
-    // the checks bind to.
-    this.colsInput = document.createElement('input');
-    this.colsInput.type = 'number';
-    this.colsInput.min = '1';
-    this.colsInput.max = String(MAX_CARD_W);
-    this.colsInput.value = '1';
-    this.colsInput.id = 'hud-cols';
-    this.colsInput.title = 'cells wide';
-    this.rowsInput = this.colsInput.cloneNode(true) as HTMLInputElement;
-    this.rowsInput.id = 'hud-rows';
-    this.rowsInput.title = 'cells tall';
-
-    // The HTML box: a code box with its own status line.
-    const htmlBox = wallCodebox(
-      'hud-html', 'hud-html-status', 5,
-      '<h3>Hello</h3><p>your HTML</p>', 'HTML for the selected cells',
-    );
-    this.htmlInput = htmlBox.input;
-
-    this.putButton = document.createElement('button');
-    this.putButton.type = 'button';
-    this.putButton.id = 'hud-put';
-    this.putButton.className = 'hud-primary dock-wide';
-    this.putButton.textContent = 'put in the selected cell';
-    this.putButton.addEventListener('click', () => this.putHtml());
-    // A click anywhere outside closes the popovers; the put button also
-    // keeps the dock in step when the wall or the selection changed.
-    this.htmlInput.addEventListener('input', () => this.updateHtmlBox());
-
-    // The palette: one click adds a card of that kind at the selection,
-    // of the selection's whole size (an n × m selection gets n × m).
-    const palette = document.createElement('div');
-    palette.className = 'hud-palette';
-    palette.id = 'hud-palette';
-    for (const p of CARD_PALETTE) {
-      const button = document.createElement('button');
-      button.type = 'button';
-      button.className = 'hud-palette__item';
-      button.dataset.kind = p.kind;
-      button.dataset.name = p.name;
-      button.title = p.hint;
-      button.innerHTML =
-        `<span class="hud-palette__chip hud-palette__chip--${p.kind}"></span>${p.name}`;
-      button.addEventListener('click', () => {
-        this.addCardOfKind(p.kind, p.name, this.selection);
-        this.dock.closeAll();
-      });
-      palette.append(button);
-    }
-
-    // The two shader boxes, one per tab of the code popover.
-    const esc = (code: string) =>
-      code.replace(/&/g, '&amp;').replace(/</g, '&lt;');
-    this.cardShaderBox = wallCodebox(
-      'hud-card-shader', 'hud-card-note', 8, esc(CARD_SHADER_EXAMPLE),
-      'shaders for the card at the selection',
-    );
-    this.cardShaderInput = this.cardShaderBox.input;
-    this.wallShaderBox = wallCodebox(
-      'hud-wall-shader', 'hud-wall-note', 8, esc(WALL_SHADER_EXAMPLE),
-      'a shader over the whole wall',
-    );
-    this.wallShaderInput = this.wallShaderBox.input;
-
-    // One row per box: the presets menu, the apply and remove buttons.
-    const presetsOf = (where: 'card' | 'wall') => {
-      const pick = document.createElement('select');
-      pick.className = 'hud-presets';
-      // The ids the checks bind to, matching the box each menu fills.
-      pick.id = `hud-${where}-presets`;
-      pick.title = 'shaders that come with the app';
-      const own = SHADER_PRESETS.map((p, i) => ({ p, i })).filter(({ p }) => p.where === where);
-      const other = SHADER_PRESETS.map((p, i) => ({ p, i })).filter(({ p }) => p.where !== where);
-      pick.innerHTML = '<option value="">presets…</option>' +
-        own.map(({ p, i }) => `<option value="${i}">${p.name}</option>`).join('') +
-        (other.length ? `<option disabled>for ${where === 'card' ? 'the wall' : 'a card'}</option>` : '') +
-        other.map(({ p, i }) => `<option value="${i}">${p.name}</option>`).join('');
-      return pick;
-    };
-    const codeRow = (
-      pick: HTMLSelectElement, apply: HTMLButtonElement, clear?: HTMLButtonElement,
-    ) => {
-      const row = document.createElement('div');
-      row.className = 'dock-row';
-      row.append(pick, apply);
-      if (clear) row.append(clear);
-      return row;
-    };
-
-    const cardPick = presetsOf('card');
-    const cardApply = document.createElement('button');
-    cardApply.type = 'button';
-    cardApply.id = 'hud-card-put';
-    cardApply.className = 'hud-primary';
-    cardApply.textContent = 'apply to the card';
-    cardApply.addEventListener('click', () => this.putCardShader());
-    const cardRow = codeRow(cardPick, cardApply);
-    cardRow.id = 'hud-card-row';
-
-    const wallPick = presetsOf('wall');
-    const wallApply = document.createElement('button');
-    wallApply.type = 'button';
-    wallApply.id = 'hud-wall-put';
-    wallApply.className = 'hud-primary';
-    wallApply.textContent = 'apply to the wall';
-    const wallClear = document.createElement('button');
-    wallClear.type = 'button';
-    wallClear.id = 'hud-wall-clear';
-    wallClear.textContent = 'remove';
-    const wallRow = codeRow(wallPick, wallApply, wallClear);
-    wallRow.id = 'hud-wall-row';
-
-    const applyWall = (code: string | null) => {
-      const note = this.wallShaderBox.status;
-      const result = this.setWallShader(code, true);
-      if (!('error' in result)) {
-        this.wallShaderBox.set(code ?? '');
-        this.toast(code === null ? 'wall shader removed' : 'wall shader applied');
-      }
-      note.textContent = 'error' in result
-        ? `not applied, the shader does not compile:\n${result.error}`
-        : '';
-      note.classList.toggle('is-error', 'error' in result);
-    };
-    wallApply.addEventListener('click', () => applyWall(this.wallShaderInput.value));
-    wallClear.addEventListener('click', () => applyWall(null));
-
-    // A preset fills its box and fires the change the wall listens to.
-    for (const [pick, box] of [
-      [cardPick, this.cardShaderBox], [wallPick, this.wallShaderBox],
-    ] as const) {
-      pick.addEventListener('change', () => {
-        const preset = SHADER_PRESETS[Number(pick.value)];
-        if (!preset) return;
-        box.set(preset.code);
-        box.input.focus();
-        pick.value = '';
-      });
-    }
-    this.cardShaderBox.onChange = () => this.updateHtmlBox();
-
-    // The size fields reshape the selection from its top-left corner.
-    const size = () => {
-      if (!this.selection) return;
-      this.setSelection(resizeRect(
-        this.selection, Number(this.colsInput.value), Number(this.rowsInput.value),
-      ));
-    };
-    this.colsInput.addEventListener('input', size);
-    this.rowsInput.addEventListener('input', size);
-
-    // The dock: the pill, the popovers, the shortcuts. The space
-    // buttons are created here so their ids are set before the dock
-    // takes them; the wall binds their clicks.
+    // The dock: the pill and its popovers. The space buttons are
+    // created here so the wall can bind their clicks before the dock
+    // takes them and lights the wall shown. Their ids are the ones the
+    // checks bind to.
     const spaceButtons = {
       public: document.createElement('button'),
       private: document.createElement('button'),
@@ -1118,7 +1178,7 @@ export class Wall {
     spaceButtons.public.addEventListener('click', () => this.spaces.goTo('public'));
     spaceButtons.private.addEventListener('click', () => this.spaces.goTo('private'));
 
-    this.dock = new Dock(spaceButtons, () => this.showWelcome(), () => this.updateHtmlBox(), {
+    this.dock = new Dock(spaceButtons, () => this.showWelcome(), {
       register: async (username, pin, displayName) => {
         const res = await this.server.register({ username, pin, displayName });
         this.syncAccount();
@@ -1151,26 +1211,42 @@ export class Wall {
         return res;
       },
       flyTo: (gridId) => this.flyToGrid(gridId),
-    });
-    this.dock.mount({
-      'hud-target': document.getElementById('hud-target')!,
-      'hud-cols': this.colsInput,
-      'hud-rows': this.rowsInput,
-      'hud-html': htmlBox.el,
-      'hud-put': this.putButton,
-      'hud-palette': palette,
-      'hud-card-shader': this.cardShaderBox.el,
-      'hud-card-row': cardRow,
-      'hud-card-note': this.cardShaderBox.status,
-      'hud-wall-shader': this.wallShaderBox.el,
-      'hud-wall-row': wallRow,
-      'hud-wall-note': this.wallShaderBox.status,
+    }, {
+      setMode: (mode) => this.setMode(mode),
+      openCode: () => this.codePanel.show(),
     });
     document.body.append(this.dock.el);
+    // The window the menu's "edit" opens (editwindow.ts). It is built
+    // once, and shown for what the menu was opened on: a card to edit,
+    // or cells for a new card. It is also where the shader of the whole
+    // wall is written.
+    this.editWin = editWindow({
+      code: (at, html, shaders) => at.card
+        ? this.editCodedCard(at.card, html, shaders)
+        : this.addCodedCard(at.rect, html, shaders),
+      wallShader: (code) => {
+        const result = this.setWallShader(code, true);
+        if ('error' in result) return result.error ?? 'the shader does not compile';
+        this.toast(code === null ? 'wall shader removed' : 'wall shader applied');
+        return null;
+      },
+    });
+    // The panel `code` in the settings popover opens (codepanel.ts). It
+    // is built once too. Its shaders are for my wall, whichever wall is
+    // shown when it opens.
+    this.codePanel = codePanel({
+      cards: () => this.privateCards,
+      selection: () => this.selection,
+      wallShader: () => loadWallShader('private') ?? '',
+      cardShader: (cardId, code) => this.setCardShader(cardId, code),
+      setWallShader: (code) => {
+        const result = this.setWallShader(code, true, 'private');
+        return 'error' in result ? `not applied, the shader does not compile:\n${result.error ?? ''}` : null;
+      },
+      addFromTemplate: (template) => this.addFromTemplate(template.name, template.code),
+    });
 
-    this.wallShaderBox.set(loadWallShader(this.spaces.current) ?? '');
     this.litDock();
-    this.updateHtmlBox();
     this.showReadout();
   }
 
@@ -1179,7 +1255,9 @@ export class Wall {
    * run (the flag survives reloads) and again from the dock's help.
    */
   private showWelcome(): void {
-    const el = document.createElement('div');
+    // One at a time: help can be pressed again while the hints are open.
+    if (document.getElementById('welcome')) return;
+    const el = document.createElement('dialog');
     el.id = 'welcome';
     el.innerHTML = `
       <div class="welcome__card">
@@ -1188,31 +1266,38 @@ export class Wall {
         <ul class="welcome__hints">
           <li><span class="welcome__key">drag</span> pan the wall</li>
           <li><span class="welcome__key">scroll</span> zoom in and out</li>
+          <li><span class="welcome__key">middle-click</span> select a card, or a cell if it is empty</li>
           <li><span class="welcome__key">middle-drag</span> pick the cells to fill</li>
-          <li><span class="welcome__key">left-click</span> a cell for add · view · delete</li>
+          <li><span class="welcome__key">right-click</span> a card or a cell for edit · view · delete</li>
           <li><span class="welcome__key">keep zooming</span> through the edge to switch walls</li>
         </ul>
         <button type="button" class="hud-primary welcome__start">start</button>
       </div>`;
-    const close = () => {
+    const close = (markSeen: boolean) => {
       el.classList.add('is-gone');
+      el.close();
       el.remove();
+      // The flag is only set on Start, so a visitor who looked away
+      // still sees the hints once.
+      if (!markSeen) return;
       try { localStorage.setItem(SEEN_KEY, '1'); } catch { /* private mode */ }
     };
-    el.querySelector('.welcome__start')!.addEventListener('click', close);
-    // A click on the backdrop also closes it; the flag is only set on
-    // Start, so a visitor who looked away still sees the hints once.
-    el.addEventListener('click', (e) => {
-      if (e.target === el) close();
+    el.querySelector('.welcome__start')!.addEventListener('click', () => close(true));
+    // Esc or the mobile back gesture close it too, without marking seen,
+    // and so does a click outside the card (dialog.ts).
+    el.addEventListener('close', () => {
+      el.remove();
     });
     document.body.appendChild(el);
+    showModalDismissing(el, () => close(false));
   }
 
   /** Text of the readout at the top left: the wall shown, and the cells selected last. */
   private showReadout(): void {
-    const s = this.selection;
+    const s = this.mode === 'edit' ? this.selection : null;
     this.hud.textContent =
-      `${this.spaces.current === 'private' ? 'my wall' : 'public wall'} · ` +
+      `${this.spaces.current === 'private' ? 'my wall' : 'public wall'}` +
+      `${this.mode === 'view' ? ' · view' : ''} · ` +
       (s ? `${rectLabel(s)} at (${s.x}, ${s.y})` : 'nothing selected');
     this.pokePill();
   }
@@ -1242,156 +1327,170 @@ export class Wall {
     el.classList.add('is-out');
   }
 
-  /** Put the HTML from the HUD into the selected cells of the private wall, as one card. */
-  private putHtml(): void {
-    if (this.spaces.current !== 'private' || !this.selection) return;
-    const html = sanitizeHtml(this.htmlInput.value);
-    if (!html.trim()) return; // nothing in it was allowed
-    const placed = placeHtml(this.privateCards, this.selection, html);
+  /**
+   * Put code the user wrote into a rectangle of my wall as one card,
+   * and give the wall its place back. `html` is already limited to the
+   * allowlist (see sanitize.ts). `shaders` replaces those of the
+   * card, or takes them off when it is empty; left out, they stay as
+   * they are. Signed in, the card also lands on the server, so other
+   * group members see it; the local copy stays as the offline fallback.
+   */
+  private putHtmlIn(rect: CellRect, html: string, shaders?: string): LayoutCard | null {
+    let placed = placeHtml(this.privateCards, rect, html);
+    // The card that fills the rectangle now: the one placeHtml made, or
+    // the one it refilled because the rectangle lies inside it.
+    const card = placed.find((c) => touchesCard(rect, c)) ?? null;
+    if (card && shaders !== undefined) {
+      placed = placed.map((c) => (c === card ? { ...c, shaders: shaders || undefined } : c));
+    }
     savePrivateLayout(placed);
     this.privateCards = placed;
-    // Signed in: the shared HTML card also lands on the server, so other
-    // group members see it; the local copy stays as the offline fallback.
-    const card = placed.at(-1);
-    if (this.server.state.user && card) {
+    if (this.server.state.user && card && html.trim() !== '') {
       void this.server.createCard({
         cx: card.cx, cy: card.cy, wCells: card.wCells, hCells: card.hCells,
         kind: 'note', payload: objectToStrings(card.data ?? {}), html,
       });
     }
     this.rebuildIndex();
+    return card;
   }
 
   /**
-   * Add a card of a palette kind at the selection (or at the first free
-   * cell right of the origin when nothing is selected), on the private
-   * wall only.
+   * Check the code written for a card before anything on the wall
+   * changes, so a mistake leaves the wall as it was. The HTML comes
+   * back limited to the allowlist (see sanitize.ts) once every shader
+   * compiles on the GPU; otherwise the message for the box it is about
+   * does, saying the card was not added or not saved.
    */
-  private addCardOfKind(kind: LayoutCard['kind'], name = '', rect: CellRect | null = null): void {
-    if (this.spaces.current !== 'private') return;
-    // Several palette entries can share a kind (the widgets), so the
-    // entry is found by its name too.
-    const preset = CARD_PALETTE.find((p) => p.kind === kind && (name === '' || p.name === name))
-      ?? CARD_PALETTE.find((p) => p.kind === kind)!;
-    const taken = (x: number, y: number) =>
-      this.privateCards.some(
-        (c) => x >= c.cx && x < c.cx + c.wCells && y >= c.cy && y < c.cy + c.hCells,
-      );
-    // A new card sits at the selection's top-left cell, or on the first
-    // free spot scanning right from the origin, two cells down. A card
-    // takes the selection's whole rectangle: w by h cells.
-    const span = rect ? { w: rect.w, h: rect.h } : { w: 1, h: 1 };
-    let spot: { x: number; y: number } | null = rect ? { x: rect.x, y: rect.y } : null;
-    if (spot) {
-      // Any card over the rectangle is merged into the new one, as
-      // "put HTML" merges over a selection: the whole area is cleared.
-      const covered = this.privateCards.filter((c) => touchesCard(rect as CellRect, c));
-      if (covered.length > 0) {
-        this.privateCards = this.privateCards.filter((c) => !covered.includes(c));
-      }
-      if (taken(spot.x, spot.y)) spot = null;
+  private checkedCode(
+    html: string, shaders: string, doing: 'added' | 'saved',
+  ): string | EditWindowProblem {
+    const clean = sanitizeHtml(html);
+    if (html.trim() !== '' && !clean.trim()) {
+      return {
+        box: 'html',
+        message: 'none of that HTML can be shown: headings, paragraphs, lists, divs, spans and images can',
+      };
     }
-    if (!spot) {
-      outer: for (let y = 0; y < 8; y++) {
-        for (let x = 0; x < 8; x++) {
-          // A big card fits nowhere it overlaps; that cell is checked too.
-          let fits = true;
-          for (let dy = 0; dy < span.h && fits; dy++) {
-            for (let dx = 0; dx < span.w && fits; dx++) {
-              if (taken(x + dx, y + dy)) fits = false;
-            }
-          }
-          if (fits) { spot = { x, y }; break outer; }
-        }
-      }
+    const problem = shaders === '' ? null : this.shaderProblem(shaders);
+    if (problem !== null) {
+      return { box: 'shaders', message: `not ${doing}, a shader does not compile:\n${problem}` };
     }
-    if (!spot) return; // the scan found no room; the user can select a cell
-    const card: LayoutCard = {
-      id: `p-${kind}-${Date.now().toString(36)}`,
-      kind, label: preset.name,
-      cx: spot.x, cy: spot.y, wCells: span.w, hCells: span.h,
-      data: { ...preset.data },
-    };
-    this.privateCards = [...this.privateCards, card];
+    return clean;
+  }
+
+  /**
+   * Add a card written in the edit window to a rectangle of my wall:
+   * the HTML and the canvas code are what it shows, and the shaders,
+   * when there are any, change how it is drawn. What comes back is the
+   * box a message is about and the message, or null once the card is
+   * on the wall.
+   */
+  private addCodedCard(rect: CellRect, html: string, shaders: string): EditWindowProblem | null {
+    if (this.spaces.current !== 'private' || this.mode === 'view') {
+      return { box: 'html', message: 'switch to your wall first: nothing can be added here' };
+    }
+    // A shader only changes how a card is drawn, so a new card needs
+    // something of its own to show.
+    if (html.trim() === '') {
+      return {
+        box: 'html',
+        message: 'write some HTML for the card first: a shader only changes how a card is drawn',
+      };
+    }
+    const checked = this.checkedCode(html, shaders, 'added');
+    if (typeof checked !== 'string') return checked;
+    const card = this.putHtmlIn(rect, checked, shaders);
+    if (card) this.toast(`card added at (${card.cx}, ${card.cy})`);
+    return null;
+  }
+
+  /**
+   * Save the code written for a card in the edit window. With HTML, the
+   * card shows that in place of its built-in look. With none, a built-in
+   * card keeps its look and only takes the shaders, which come off when
+   * the box is empty. The card stays where it is, at its size; nothing
+   * is added. What comes back is as for adding.
+   */
+  private editCodedCard(card: LayoutCard, html: string, shaders: string): EditWindowProblem | null {
+    if (this.spaces.current !== 'private' || this.mode === 'view') {
+      return { box: 'html', message: 'switch to your wall first: nothing can be changed here' };
+    }
+    // The card as it is on the wall now, found by its id.
+    const now = this.privateCards.find((c) => c.id === card.id);
+    if (!now) return { box: 'html', message: 'that card is no longer on the wall' };
+    // A card that shows code of the user's own is what that code says,
+    // so it cannot be left without any; a built-in card can.
+    if (html.trim() === '' && now.html) {
+      return {
+        box: 'html',
+        message: 'this card is what its code says: write some below, or pick a built-in card above',
+      };
+    }
+    const checked = this.checkedCode(html, shaders, 'saved');
+    if (typeof checked !== 'string') return checked;
+    this.privateCards = setCardCode(this.privateCards, card.id, checked, shaders);
     savePrivateLayout(this.privateCards);
     this.rebuildIndex();
-    this.setSelection(singleCell(card.cx, card.cy));
-    this.toast(`${preset.name} added at (${card.cx}, ${card.cy})`);
+    this.toast(`card saved at (${now.cx}, ${now.cy})`);
+    return null;
   }
 
-  /** Give the shader in the box to the card at the selection of the private wall. */
-  private putCardShader(): void {
-    const note = this.cardShaderBox.status;
-    const card = this.cardAtSelection();
-    if (!card) {
-      note.textContent = 'select a cell of a card on your wall first';
-      note.classList.add('is-error');
-      return;
+  /**
+   * Give a card of my wall the shader written for it in the code panel
+   * (codepanel.ts). An empty code takes the card's shader off. What
+   * comes back is the message that says why it was not saved, and null
+   * once it is.
+   */
+  private setCardShader(cardId: string, code: string): string | null {
+    if (this.mode === 'view') return 'switch to edit mode first: nothing can be changed here';
+    const now = this.privateCards.find((c) => c.id === cardId);
+    if (!now) return 'that card is no longer on the wall';
+    if (code.trim() !== '') {
+      const problem = this.shaderProblem(code);
+      if (problem !== null) return `not saved, the shader does not compile:\n${problem}`;
     }
-    const code = this.cardShaderInput.value.trim();
-    const parts = splitShaders(code);
-    // Every shader is tried now, so a mistake is reported when it is made.
-    for (const part of parts) {
-      const result = compileEffect(this.gl.gl, part);
-      if ('error' in result) {
-        note.textContent = `not applied, a shader does not compile:\n${result.error}`;
-        note.classList.add('is-error');
-        return;
-      }
-    }
-    this.privateCards = this.privateCards.map((c) =>
-      c === card ? { ...c, shaders: code === '' ? undefined : code } : c);
-    savePrivateLayout(this.privateCards);
-    this.rebuildIndex();
-    note.textContent = '';
-    note.classList.remove('is-error');
-    this.toast(code === ''
-      ? `shader removed from ${card.label}`
-      : `${parts.length} shader${parts.length > 1 ? 's' : ''} on ${card.label}`);
-  }
-
-  /** The card that covers the top-left cell of the selection, if there is one. */
-  private cardAtSelection(): LayoutCard | null {
-    if (this.spaces.current !== 'private' || !this.selection) return null;
-    const s = this.selection;
-    return this.blocks.find(
-      (b) => s.x >= b.card.cx && s.x < b.card.cx + b.card.wCells &&
-        s.y >= b.card.cy && s.y < b.card.cy + b.card.hCells,
-    )?.card ?? null;
-  }
-
-  /** Keep the "put HTML in a selection" controls in step with the selection and the wall shown. */
-  private updateHtmlBox(): void {
-    const $ = (sel: string) => document.querySelector(sel) as HTMLElement;
-    const onPrivateWall = this.spaces.current === 'private';
-    const s = this.selection;
-    $('#hud-target')!.textContent = s
-      ? `${rectLabel(s)} at (${s.x}, ${s.y})`
-      : 'nothing selected';
-    if (s) {
-      if (document.activeElement !== this.colsInput) this.colsInput.value = String(s.w);
-      if (document.activeElement !== this.rowsInput) this.rowsInput.value = String(s.h);
-    }
-    this.putButton.disabled =
-      !onPrivateWall || !s || this.htmlInput.value.trim() === '';
-    this.putButton.textContent = s && (s.w > 1 || s.h > 1)
-      ? 'merge into one card'
-      : 'put in the selected cell';
-    this.putButton.title = onPrivateWall ? '' : 'switch to your wall first';
-
-    // The shader box shows the shaders of the card at the selection.
-    const card = this.cardAtSelection();
-    const apply = document.getElementById('hud-card-put') as HTMLButtonElement;
-    apply.disabled = !onPrivateWall || !card;
-    apply.textContent = card
-      ? `apply to ${card.label} (${card.wCells}x${card.hCells})`
-      : 'apply to the card';
-    if (document.activeElement !== this.cardShaderInput) {
-      this.cardShaderBox.set(card?.shaders ?? '');
-    }
-    this.cardShaderBox.setStatus(
-      card ? '' : 'select a cell of a card to aim at',
+    this.privateCards = this.privateCards.map(
+      (c) => (c.id === cardId ? { ...c, shaders: code.trim() || undefined } : c),
     );
+    savePrivateLayout(this.privateCards);
+    this.rebuildIndex();
+    return null;
+  }
+
+  /**
+   * Add a card to my wall from a template, from the code panel. It
+   * fills the cells selected when they are empty; otherwise it takes
+   * the first place where a card two cells wide lies on nothing, and
+   * one cell where there is none. What comes back is the message that
+   * says why it was not added, and null once it is on the wall.
+   */
+  private addFromTemplate(name: string, code: string): string | null {
+    if (this.mode === 'view') return 'switch to edit mode first: nothing can be added here';
+    const html = sanitizeHtml(code);
+    const selected = this.selection;
+    const empty = selected && !this.privateCards.some((c) => touchesCard(selected, c)) ? selected : null;
+    const rect = empty ?? freeSpot(this.privateCards, 2, 1) ?? freeSpot(this.privateCards, 1, 1);
+    if (!rect) return 'no room for the card was found: select empty cells with the middle button';
+    const card = this.putHtmlIn(rect, html);
+    if (!card) return 'the card was not added';
+    this.toast(`${name} added at (${card.cx}, ${card.cy})`);
+    return null;
+  }
+
+  /**
+   * Try every shader in the code on the GPU. The compiler's message for
+   * the first that does not compile comes back, or null when they all
+   * do. The programs of the trial are dropped: a card gets its own when
+   * it is laid out (see compileShaders).
+   */
+  private shaderProblem(code: string): string | null {
+    for (const part of splitShaders(code)) {
+      const result = compileEffect(this.gl.gl, part);
+      if ('error' in result) return result.error;
+      this.gl.releaseProgram(result.program);
+    }
+    return null;
   }
 
   private updateHudLive(): void {
@@ -1399,8 +1498,11 @@ export class Wall {
     // The pill repeats the space and the selection while it is awake.
     // The zoom is drawn by the ring on the wall, not read here.
     const text =
-      `${s.current === 'private' ? 'my wall' : 'public wall'} · ` +
-      (this.selection ? `${rectLabel(this.selection)} at (${this.selection.x}, ${this.selection.y})` : 'no selection');
+      `${s.current === 'private' ? 'my wall' : 'public wall'}` +
+      `${this.mode === 'view' ? ' · view' : ''} · ` +
+      (this.mode === 'edit' && this.selection
+        ? `${rectLabel(this.selection)} at (${this.selection.x}, ${this.selection.y})`
+        : 'no selection');
     if (this.hud.textContent !== text) {
       this.hud.textContent = text;
       this.pokePill();
@@ -1493,8 +1595,9 @@ export class Wall {
   }
 
   /**
-   * Whether a card on screen has a shader. Kept as a number so the loop
-   * does not walk every card each frame to find out.
+   * Whether a card on screen has a shader that reads `time`, or a
+   * canvas that reads the clock. Kept as a number so the loop does not
+   * walk every card each frame to find out.
    */
   private shadedCount = 0;
 
@@ -1513,15 +1616,12 @@ export class Wall {
     const minute = Math.floor(Date.now() / 60000);
     if (minute === this.clockMinute) return;
     this.clockMinute = minute;
-    const now = new Date();
-    const pad = (n: number) => String(n).padStart(2, '0');
-    const time = `${pad(now.getHours())}:${pad(now.getMinutes())}`;
-    const date = now.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
+    const face = clockFace();
     for (const e of this.elements.values()) {
       const t = e.el.querySelector('.card__clock-time');
       if (!t) continue;
-      t.textContent = time;
-      e.el.querySelector('.card__clock-date')!.textContent = date;
+      t.textContent = face.time;
+      e.el.querySelector('.card__clock-date')!.textContent = face.date;
       e.stale = true;
     }
   }
@@ -1764,13 +1864,11 @@ export class Wall {
     const accent = warm ? '255, 190, 110' : '88, 166, 255';
 
     if (!frame) {
+      // One rectangle for the whole selection: its cells tile it
+      // exactly, and a selection of any size costs the same to fill.
+      const p = cam.worldToScreen(s.x * CELL_W, s.y * CELL_H);
       ctx.fillStyle = `rgba(${accent}, 0.14)`;
-      for (let i = 0; i < s.w; i++) {
-        for (let j = 0; j < s.h; j++) {
-          const p = cam.worldToScreen((s.x + i) * CELL_W, (s.y + j) * CELL_H);
-          ctx.fillRect(p.x, p.y, CELL_W * cam.zoom, CELL_H * cam.zoom);
-        }
-      }
+      ctx.fillRect(p.x, p.y, s.w * CELL_W * cam.zoom, s.h * CELL_H * cam.zoom);
       return;
     }
 
@@ -1779,7 +1877,9 @@ export class Wall {
     const h = s.h * CELL_H * cam.zoom;
 
     // Cells a card covers, so the user sees what a merge would replace.
-    if (warm) {
+    // Not while a card is being resized: its own cells are the outline
+    // then, and nothing is being replaced.
+    if (warm && !this.resizing) {
       ctx.fillStyle = 'rgba(248, 81, 73, 0.22)';
       for (const { card } of this.blocks) {
         if (!touchesCard(s, card)) continue;
@@ -1819,10 +1919,11 @@ export class Wall {
     const { cam } = this;
     const tl = cam.screenToWorld(0, 0);
     const br = cam.screenToWorld(cam.vw, cam.vh);
-    // The index keys a card by its top-left cell, so look one full card
-    // span beyond the viewport.
-    const padX = MAX_SPAN_X * CELL_W;
-    const padY = MAX_SPAN_Y * CELL_H;
+    // The index keys a card by its top-left cell, so look past the
+    // viewport by as far as the largest card on the wall extends: a
+    // card can start off-screen and still reach into it.
+    const padX = this.reach.x;
+    const padY = this.reach.y;
     const candidates = this.index.queryRect(
       tl.x - padX, tl.y - padY,
       br.x - tl.x + padX * 2, br.y - tl.y + padY * 2,

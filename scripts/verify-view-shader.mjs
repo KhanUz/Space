@@ -53,8 +53,13 @@ const mouse = (type, x, y, button = 'left') =>
   send('Input.dispatchMouseEvent', { type, x, y, button, buttons: type === 'mouseReleased' ? 0 : 1, clickCount: 1 });
 
 // 1. The view action on the shaded card puts the shaders in the URL.
+// The menu is a right click's: a left click only selects.
 const p = await centre(-2, -1);
 await mouse('mousePressed', p.x, p.y); await mouse('mouseReleased', p.x, p.y);
+await wait(250);
+check('a left click on a card opens no menu',
+  !await evaluate(`!!document.querySelector('.cell-menu')`));
+await mouse('mousePressed', p.x, p.y, 'right'); await mouse('mouseReleased', p.x, p.y, 'right');
 await wait(250);
 const opened = await evaluate(`(() => {
   let url = '';

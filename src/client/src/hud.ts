@@ -327,7 +327,7 @@ class SettingsPop {
     this.code.disabled = mode === 'view';
     this.note.textContent = mode === 'edit'
       ? 'the wall answers: add, drag, resize, write code'
-      : 'a poster: pan and zoom; right-click a card and choose view to read it fullscreen — nothing can be changed here';
+      : 'a poster: pan and zoom — nothing can be changed here';
   }
 }
 
@@ -489,7 +489,7 @@ export function welcomeOverlay(): { el: HTMLElement; start: HTMLElement } {
         <li><span class="welcome__key">scroll</span> zoom in and out <span class="welcome__zh">滚轮缩放</span></li>
         <li><span class="welcome__key">middle-click</span> select a card, or a cell if it is empty <span class="welcome__zh">中键点选卡片，空格子则选中该格</span></li>
         <li><span class="welcome__key">middle-drag</span> pick the cells to fill <span class="welcome__zh">中键框选</span></li>
-        <li><span class="welcome__key">right-click</span> a card or a cell for edit · view · delete <span class="welcome__zh">右键点击卡片或格子编辑 · 查看 · 删除</span></li>
+        <li><span class="welcome__key">right-click</span> a card or a cell for edit · delete <span class="welcome__zh">右键点击卡片或格子编辑 · 删除</span></li>
         <li><span class="welcome__key">keep zooming</span> through the edge to switch walls <span class="welcome__zh">一直缩放穿过边界即可切换墙面</span></li>
       </ul>
       <button type="button" class="hud-primary welcome__start">start</button>

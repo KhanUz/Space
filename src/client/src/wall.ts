@@ -486,7 +486,7 @@ export class Wall {
     const live = new Set<string>();
     for (const { card } of this.blocks) {
       live.add(card.id);
-      const markup = cardMarkup(card);
+      const markup = cardMarkup(card, `cw-${card.id}`);
       const className = cardClassName(card);
       let entry = this.elements.get(card.id);
       if (!entry) {
@@ -494,6 +494,9 @@ export class Wall {
         // Chrome draws only children of the canvas that carry this.
         el.setAttribute('drawable', '');
         el.className = className;
+        // The card's own id scopes the <style> blocks its HTML carries,
+        // so a card's CSS cannot reach past the card (sanitize.ts).
+        el.id = `cw-${card.id}`;
         el.innerHTML = `<div class="card__inner">${markup}</div>`;
         this.canvas.append(el);
         entry = {
@@ -955,14 +958,14 @@ export class Wall {
         return;
       }
       if (isControl(e.target) || this.spaces.current !== 'private') return;
-      const poster = this.mode === 'view';
+      // A poster changes nothing, and without the view action its menu
+      // would be empty: the native menu stays there.
+      if (this.mode === 'view') return;
       const c = cellOf(e);
       const { rect, block } = menuTarget(c);
-      if (poster && !block) return;
       e.preventDefault();
-      // A poster has no selection: its menu works on the card clicked.
-      if (!poster) this.setSelection(rect);
-      this.openCellMenu(c, rect, block?.card ?? null, e.clientX, e.clientY);
+      this.setSelection(rect);
+      this.openCellMenu(rect, block?.card ?? null, e.clientX, e.clientY);
     });
 
     // Escape drops the menu first, then the selection. The edit window
@@ -1034,7 +1037,6 @@ export class Wall {
    * the card under the click can ask for.
    */
   private openCellMenu(
-    cell: { x: number; y: number },
     rect: CellRect,
     card: LayoutCard | null,
     x: number,
@@ -1044,23 +1046,21 @@ export class Wall {
     const menu = document.createElement('div');
     menu.className = 'cell-menu';
     // Empty cells can take a new card; anything under the click can be
-    // edited, viewed or cleared. Both can be true for a selection over
-    // several cards and one empty cell.
+    // edited or cleared. Both can be true for a selection over several
+    // cards and one empty cell.
     const occupied = card !== null;
-    // A poster, a wall in view mode, changes nothing: its menu leaves
-    // out edit and delete.
-    const poster = this.mode === 'view';
-    const actions: string[] = [];
-    if (!poster) {
+    // A poster, a wall in view mode, changes nothing, and with the view
+    // action gone from the app a card on one offers nothing either: no
+    // menu at all on a poster.
+    if (this.mode === 'view') return;
+    const actions: string[] = [
       // On empty cells a new card takes the whole rect (the cells picked
-      // with the middle button), and on a card the window edits that card.
-      actions.push('<button type="button" class="cell-menu__edit" data-act="edit">edit</button>');
-    }
+      // with the middle button), and on a card the window edits that
+      // card.
+      '<button type="button" class="cell-menu__edit" data-act="edit">edit</button>',
+    ];
     if (occupied) {
-      actions.push('<button type="button" class="cell-menu__act" data-act="view">view</button>');
-      if (!poster) {
-        actions.push('<button type="button" class="cell-menu__act" data-act="delete">delete</button>');
-      }
+      actions.push('<button type="button" class="cell-menu__act" data-act="delete">delete</button>');
     }
     menu.innerHTML = actions.join('');
     // edit: the window works on what the menu was opened on — the card
@@ -1078,11 +1078,6 @@ export class Wall {
       this.editWin.show(card
         ? { card, rect: { x: card.cx, y: card.cy, w: card.wCells, h: card.hCells } }
         : { card: null, rect }, this.wallShaderCode ?? '');
-    });
-    const view = menu.querySelector<HTMLButtonElement>('[data-act="view"]');
-    view?.addEventListener('click', () => {
-      this.closeCellMenu();
-      if (card) this.viewCard(card, cell);
     });
     const del = menu.querySelector<HTMLButtonElement>('[data-act="delete"]');
     del?.addEventListener('click', () => {
@@ -1116,26 +1111,6 @@ export class Wall {
     // The area was cleared, so the selection goes with it.
     this.setSelection(null);
     this.toast('cleared');
-  }
-
-  /**
-   * Open a card in a new tab as big as the tab can show: the card keeps
-   * its cell ratio and is fitted to the tab first by width or height,
-   * then shown at that scale. The tab is the same app's page with the
-   * card in the URL (see src/client/src/view.ts), so a reload finds its
-   * card again and the address can be shared.
-   */
-  private viewCard(card: LayoutCard, cell: { x: number; y: number }): void {
-    const payload = encodeURIComponent(JSON.stringify({
-      kind: card.kind, label: card.label,
-      w: card.wCells, h: card.hCells,
-      data: card.data ?? {}, html: card.html ?? '',
-      // The shaders go along too, so the tab draws the card the wall
-      // does (view.ts runs them on the canvas it keeps for them).
-      shaders: card.shaders ?? '',
-      at: `${cell.x},${cell.y}`,
-    }));
-    window.open(`${window.location.pathname}?view=${payload}`, '_blank', 'noopener');
   }
 
   /** Choose the cells the HTML goes into; null for none. */
@@ -1424,7 +1399,7 @@ export class Wall {
     if (html.trim() === '' && now.html) {
       return {
         box: 'html',
-        message: 'this card is what its code says: write some below, or pick a built-in card above',
+        message: 'this card is what its code says: write some below, or pick a template above',
       };
     }
     const checked = this.checkedCode(html, shaders, 'saved');

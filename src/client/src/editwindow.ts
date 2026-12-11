@@ -415,6 +415,8 @@ export function editWindow(actions: EditWindowActions): EditWindow {
       target = at;
       const { card } = at;
       // While a card is edited, the keys start on the button that saves.
+      // While one is added, they start on the first template: Enter on it
+      // only fills the box, nothing is changed.
       put.autofocus = card !== null;
       // The boxes show the code of the card being edited. For a card to
       // come they keep what is in them, which may be a draft.

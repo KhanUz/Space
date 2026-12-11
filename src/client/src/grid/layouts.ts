@@ -1,6 +1,6 @@
-import type { CardData } from './templates';
+import type { CardData } from '../cards/render';
 import { SHADER_PRESETS } from './shaders';
-import type { CardRecord } from '../../shared/cards.ts';
+import type { CardRecord } from '../../../shared/cards.ts';
 
 // Layouts for the two walls.
 //

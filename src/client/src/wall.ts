@@ -1,28 +1,28 @@
-import { Camera, isControl } from './camera';
-import { SpatialIndex, cellAt, type Entity } from './spatial';
+import { Camera, isControl } from './grid/camera';
+import { SpatialIndex, cellAt, type Entity } from './grid/spatial';
 import { CELL_W, CELL_H } from '../../shared/coords';
-import { Spaces } from './spaces';
-import { Dock } from './hud';
+import { Spaces } from './grid/spaces';
+import { Dock } from './ui/hud';
 import {
   publicLayout, loadPrivateLayout, savePrivateLayout, moveCard, resizeCard, stretchCard,
   cardRecordToLayout,
   setCardCode, freeSpot,
   type LayoutCard,
   type CardEdges,
-} from './layouts';
+} from './grid/layouts';
 import {
   rectHull, rectLabel, singleCell, placeHtml, touchesCard, type CellRect,
-} from './selection';
-import { cardClassName, cardMarkup, clockFace } from './templates';
-import { sanitizeHtml } from './sanitize';
-import { splitShaders, compileEffect, shaderAnimates, loadWallShader, saveWallShader } from './shaders';
-import { WallGL, type CardDraw } from './gl';
-import { EffectManager, type EffectFrame } from './effects';
+} from './grid/selection';
+import { cardClassName, cardMarkup, clockFace } from './cards/render';
+import { sanitizeHtml } from './cards/sanitize';
+import { splitShaders, compileEffect, shaderAnimates, loadWallShader, saveWallShader } from './grid/shaders';
+import { WallGL, type CardDraw } from './grid/gl';
+import { EffectManager, type EffectFrame } from './grid/effects';
 import { ServerLink, objectToStrings, type SchedulePayload } from './server';
 import type { CardRecord } from '../../shared/cards.ts';
-import { editWindow, type EditWindow, type EditWindowProblem } from './editwindow';
-import { codePanel, type CodePanel } from './codepanel';
-import { showModalDismissing } from './dialog';
+import { editWindow, type EditWindow, type EditWindowProblem } from './ui/editwindow';
+import { codePanel, type CodePanel } from './ui/codepanel';
+import { showModalDismissing } from './ui/dialog';
 
 // Two separate walls on one canvas: a public wall with an admin-set
 // layout, and a private wall the user edits. Spaces decides which one is

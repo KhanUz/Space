@@ -1,5 +1,5 @@
 import type { Vec2 } from './camera';
-import { CELL_W, CELL_H } from '../../shared/coords';
+import { CELL_W, CELL_H } from '../../../shared/coords';
 
 // Spatial grid: maps cell coords -> world-space chunks of entities.
 // Enables O(visible) rendering and O(1) cell hit queries.

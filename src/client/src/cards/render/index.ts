@@ -1,4 +1,4 @@
-import type { LayoutCard } from '../layouts';
+import type { LayoutCard } from '../../grid/layouts';
 import { sanitizeHtml } from '../sanitize';
 
 // Card templates, one per card kind. A template returns the HTML that goes

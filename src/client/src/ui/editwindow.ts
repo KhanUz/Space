@@ -1,18 +1,18 @@
 import { wallCodebox, type CodeBox } from './hud';
-import type { LayoutCard } from './layouts';
+import type { LayoutCard } from '../grid/layouts';
 import { showModalDismissing } from './dialog';
-import { resizeRect, type CellRect } from './selection';
+import { resizeRect, type CellRect } from '../grid/selection';
 import {
   CARD_SHADERS, WALL_SHADERS, SHADER_PLACEHOLDER, shaderChips, templateChips, templateInBox,
 } from './chips';
-import { allTemplates } from './cardtemplates';
+import { allTemplates } from '../cards/templates';
 
 // The edit window: what the cell menu's "edit" opens. On empty cells it
 // adds a card there. On a card, it edits that card where it is. It has
 // two pages, chosen from the tabs under the title.
 //
 // The page for the card is what the window held at first. The templates
-// for cards come first (cardtemplates.ts): the ones that come with the
+// for cards come first (cards/templates.ts): the ones that come with the
 // app and the user's own, saved in the code panel. A click puts one's
 // code in the HTML box, where it can be changed before it is saved with
 // the rest. Under them come the shaders that come with the app for one
@@ -25,7 +25,7 @@ import { allTemplates } from './cardtemplates';
 // changes how every card on the wall is drawn.
 //
 // The window owns its shape and nothing else. The templates are
-// cardtemplates.ts's, listed here as they are, so a template saved in
+// cards/templates.ts's, listed here as they are, so a template saved in
 // the code panel appears here too. The wall adds or changes the card,
 // gives the wall its shader, and checks the code before any of it
 // reaches the wall.

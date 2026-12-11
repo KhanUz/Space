@@ -1,14 +1,14 @@
 import { wallCodebox } from './hud';
-import type { LayoutCard } from './layouts';
-import { touchesCard, type CellRect } from './selection';
+import type { LayoutCard } from '../grid/layouts';
+import { touchesCard, type CellRect } from '../grid/selection';
 import {
   CARD_SHADERS, WALL_SHADERS, SHADER_PLACEHOLDER, chip, shaderChips, templateChips, templateInBox,
 } from './chips';
 import {
   allTemplates, checkTemplate, loadTemplates, newTemplateId, saveTemplates,
   type CardTemplate,
-} from './cardtemplates';
-import { sanitizeHtml } from './sanitize';
+} from '../cards/templates';
+import { sanitizeHtml } from '../cards/sanitize';
 import { showModalDismissing } from './dialog';
 
 // The code panel: what `code` in the settings popover opens. It has
@@ -24,7 +24,7 @@ import { showModalDismissing } from './dialog';
 // page is (editwindow.ts).
 //
 // The third page is for templates: code a card starts from, written in
-// HTML (cardtemplates.ts). Some come with the app; the user's own are
+// HTML (cards/templates.ts). Some come with the app; the user's own are
 // entered here, with a preview of the card each makes, and saved in
 // this browser. A card is made from a template in the edit window, or
 // from this page.

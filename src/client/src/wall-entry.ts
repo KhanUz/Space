@@ -1,5 +1,5 @@
-import './cards.css';
-import './hud.css';
+import './cards/cards.css';
+import './ui/hud.css';
 import { Wall } from './wall';
 
 /** The wall app, the whole page. */

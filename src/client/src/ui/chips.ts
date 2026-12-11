@@ -1,6 +1,6 @@
 import type { CodeBox } from './codebox';
-import { SHADER_PRESETS } from './shaders';
-import type { CardTemplate } from './cardtemplates';
+import { SHADER_PRESETS } from '../grid/shaders';
+import type { CardTemplate } from '../cards/templates';
 
 // Chips: the small pills that stand for a shader, a template or a card,
 // so that one click puts its code where it is worked on. They are in the

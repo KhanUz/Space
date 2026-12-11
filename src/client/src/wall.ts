@@ -81,21 +81,34 @@ const SEEN_KEY = 'todaywall.welcomed';
 /** localStorage key: the wall's mode, 'edit' or 'view'. */
 const MODE_KEY = 'todaywall.mode';
 
-/** The mode kept from the last visit, edit when there is none. */
-function loadWallMode(): 'edit' | 'view' {
+/**
+ * The wall opens in view mode: a wall is read until its owner says
+ * otherwise. An edit mode saved on the last visit is honoured, but
+ * only for the account that saved it — the key carries the account
+ * id, so a second user opening on the same machine is not dropped
+ * into someone else's edit session.
+ */
+function savedEdit(who: string): boolean {
   try {
-    return localStorage.getItem(MODE_KEY) === 'view' ? 'view' : 'edit';
+    return localStorage.getItem(`${MODE_KEY}:${who}`) === 'edit';
   } catch {
-    return 'edit';
+    return false;
   }
 }
 
-function saveWallMode(mode: 'edit' | 'view'): void {
+/** Remember this account's edit wish; view forgets it. */
+function saveEdit(who: string, edit: boolean): void {
   try {
-    localStorage.setItem(MODE_KEY, mode);
+    if (edit) localStorage.setItem(`${MODE_KEY}:${who}`, 'edit');
+    else localStorage.removeItem(`${MODE_KEY}:${who}`);
   } catch {
     /* non-fatal */
   }
+}
+
+/** Who keeps the mode: the signed-in account, or the shared guest. */
+function modeOwner(userId: string | undefined): string {
+  return userId ?? 'guest';
 }
 
 /** Dark fade over the cut to another space, so the switch is not abrupt (ms). */
@@ -208,9 +221,11 @@ export class Wall {
     this.spaces = new Spaces(this.cam, () => this.onSpaceChange());
     this.cam.onUserZoom = (dir) => this.spaces.userZoom(dir);
     this.privateCards = loadPrivateLayout();
-    // The mode outlasts a reload: a wall arranged as a poster stays one.
-    this.mode = loadWallMode();
-    if (this.mode === 'view') this.stage.classList.add('is-viewing');
+    // The wall answers read-first: view mode until its owner says
+    // edit. The saved wish of the account that signs in is honoured
+    // when the session comes back (syncAccount).
+    this.mode = 'view';
+    this.stage.classList.add('is-viewing');
     // The server is the source of truth for the public wall; joining is
     // fire and forget, the wall renders the demo layout until it answers.
     this.attachServer();
@@ -265,6 +280,19 @@ export class Wall {
     const user = this.server.state.user;
     this.dock.showAccount(user?.displayName ?? null);
     this.dock.showAdmin(user?.isAdmin === true);
+    // An edit mode this account saved on a last visit is honoured now
+    // that the session has come back. (Cannot be set before: the mode
+    // needs to know whose wall it opens, and view is the default.)
+    if (this.mode === 'view' && savedEdit(modeOwner(user?.id))) {
+      this.setEditable();
+    }
+  }
+
+  /** Enter edit mode the way setMode does, without saving again. */
+  private setEditable(): void {
+    this.mode = 'edit';
+    this.stage.classList.remove('is-viewing');
+    this.cam.locked = false;
   }
 
   /**
@@ -608,6 +636,12 @@ export class Wall {
     this.stage.style.cursor = 'default';
     this.fade = 1;
     this.rebuildIndex();
+    // What edit means follows the wall shown: the public wall answers
+    // to its admin alone, so anyone else reading it after editing
+    // their own wall is put back to view. The wish itself is kept.
+    if (this.mode === 'edit' && this.spaces.current === 'public' && this.server.state.user?.isAdmin !== true) {
+      this.mode = 'view';
+    }
     const wallShader = loadWallShader(this.spaces.current);
     this.setWallShader(wallShader, false);
     this.litDock();
@@ -616,7 +650,10 @@ export class Wall {
   /** The dock mirrors the space shown, and the mode it answers in. */
   private litDock(): void {
     this.dock.litSpace(this.spaces.current);
-    this.dock.settings.sync(this.mode);
+    // The public wall answers to its admin alone: everyone else is a
+    // viewer there, and the settings popover does not offer edit.
+    const here = this.spaces.current === 'private' || this.server.state.user?.isAdmin === true;
+    this.dock.settings.sync(this.mode, here);
     // The stage class carries the mode to the CSS: no grab cursors or
     // drawn affordances on a wall that cannot be changed.
     this.stage.classList.toggle('is-viewing', this.mode === 'view');
@@ -626,7 +663,7 @@ export class Wall {
   private setMode(mode: 'edit' | 'view'): void {
     if (mode === this.mode) return;
     this.mode = mode;
-    saveWallMode(mode);
+    saveEdit(modeOwner(this.server.state.user?.id), mode === 'edit');
     // A mode switch ends any gesture halfway through it.
     this.dragging = null;
     this.resizing = null;

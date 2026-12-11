@@ -316,12 +316,19 @@ class SettingsPop {
     this.note.className = 'account__note';
     body.append(label, tabs, codeLabel, this.note);
     this.pop.append(body);
-    this.sync('edit');
+    this.sync('view');
   }
 
-  /** Light the mode the wall is in, say what it means, and let code be written only where it changes something. */
-  sync(mode: 'edit' | 'view'): void {
+  /**
+   * Light the mode the wall is in, say what it means, and let code be
+   * written only where it changes something. `here` says whether the
+   * wall shown can be edited at all: the public wall answers only to
+   * its admin, so everyone else is offered view alone.
+   */
+  sync(mode: 'edit' | 'view', here = true): void {
     for (const tab of this.pop.querySelectorAll<HTMLButtonElement>('.dock-tabs__tab[data-pane]')) {
+      const editable = tab.dataset.pane !== 'edit' || here;
+      tab.hidden = !editable;
       tab.classList.toggle('is-here', tab.dataset.pane === mode);
     }
     this.code.disabled = mode === 'view';

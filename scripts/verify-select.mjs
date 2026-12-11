@@ -269,22 +269,10 @@ await wait(900);
 cards = await stored();
 check('the card survives a reload', cards.includes('-4 -3 3 2 <h3>Three by two</h3><p>injected</p>'), JSON.stringify(cards));
 
-// 12. The view action opens a tab with the card fullscreen; the click
-// at (-3, -2) lands on the Three-by-two card, 3 cells wide.
-p = await centre(-3, -2);
-await rightClick(p);
-const opened12 = await evaluate(`(() => {
-  let url = '';
-  const orig = window.open;
-  window.open = (u) => { url = String(u); return null; };
-  document.querySelector('.cell-menu [data-act="view"]').click();
-  window.open = orig;
-  return url;
-})()`);
-check('view asks for a view tab with the card in the URL',
-  opened12.includes('?view=%7B') && opened12.includes('%22w%22%3A3'), opened12.slice(0, 120));
+// 12. (The view action is gone; the menu holds edit/delete only.)
 
 // 13. delete clears the selection area: the menu again on the card.
+p = await centre(-3, -2);
 await rightClick(p);
 await evaluate(`(() => {
   const b = document.querySelector('.cell-menu [data-act="delete"]'); if (b) b.click();
@@ -326,10 +314,10 @@ check('a left drag pans the wall and selects nothing',
   await wait(250);
   const onEmpty = await evaluate(`(() => {
     const m = document.querySelector('.cell-menu');
-    return m ? { open: true, edit: !!m.querySelector('[data-act="edit"]'), view: !!m.querySelector('[data-act="view"]'), del: !!m.querySelector('[data-act="delete"]') } : { open: false };
+    return m ? { open: true, edit: !!m.querySelector('[data-act="edit"]'), del: !!m.querySelector('[data-act="delete"]') } : { open: false };
   })()`);
-  check('a right click on an empty cell offers edit (no view/delete)',
-    onEmpty.open === true && onEmpty.edit === true && !onEmpty.view && !onEmpty.del,
+  check('a right click on an empty cell offers edit (no delete)',
+    onEmpty.open === true && onEmpty.edit === true && !onEmpty.del,
     JSON.stringify(onEmpty));
   await evaluate(`(() => { document.querySelector('.cell-menu [data-act="edit"]')?.click(); return true; })()`);
   await evaluate(`(() => { document.querySelector('#edit-window .edit-shader[data-name="note"]')?.click(); return true; })()`);
@@ -340,67 +328,14 @@ check('a left drag pans the wall and selects nothing',
   const menuOn = await evaluate(`(() => {
     const m = document.querySelector('.cell-menu');
     return m ? {
-      view: !!m.querySelector('[data-act="view"]'),
       del: !!m.querySelector('[data-act="delete"]'),
     } : null;
   })()`);
-  check('a right click opens the menu with view and delete on the card',
-    onEmpty.edit === true && !!menuOn && menuOn.view && menuOn.del, JSON.stringify({ onEmpty, menuOn }));
+  check('a right click opens the menu with delete on the card',
+    onEmpty.edit === true && !!menuOn && menuOn.del, JSON.stringify({ onEmpty, menuOn }));
 }
 
-// 16. The view tab renders the card fullscreen: a card is made, its menu
-// opens, and the view URL is captured and then opened in this tab.
-const p15 = await centre(-3, -2);
-await rightClick(p15);
-await evaluate(`(() => {
-  document.querySelector('.cell-menu [data-act="edit"]')?.click();
-  return true;
-})()`);
-await evaluate(`(() => {
-  document.querySelector('#edit-window .edit-shader[data-name="note"]')?.click();
-  document.getElementById('edit-put')?.click();
-  return true;
-})()`);
-await frames(8);
-const p15b = await centre(-3, -2);
-await rightClick(p15b);
-const opened15 = await evaluate(`(() => {
-  let url = '';
-  const orig = window.open;
-  window.open = (u) => { url = String(u); return null; };
-  const p = document.querySelector('.cell-menu [data-act="view"]');
-  if (p) p.click();
-  window.open = orig;
-  return url;
-})()`);
-if (opened15) {
-  // Clean up: the note card the check made goes away again. It shows the
-  // template's code, so it is matched by its place, not by its kind.
-  await evaluate(`(() => {
-    const cards = JSON.parse(localStorage.getItem('todaywall.layout.private') ?? '[]')
-      .filter((c) => !(c.cx === -3 && c.cy === -2 && c.wCells === 1 && c.hCells === 1 && c.html));
-    localStorage.setItem('todaywall.layout.private', JSON.stringify(cards));
-    return true;
-  })()`);
-  await send('Page.navigate', { url: new URL(opened15, PAGE).href });
-  await ready();
-  await wait(600);
-  const v = await evaluate(`(() => {
-    const card = document.querySelector('#stage .card');
-    const r = card?.getBoundingClientRect();
-    return r ? {
-      w: r.width, h: r.height, vw: window.innerWidth, vh: window.innerHeight,
-      view: document.body.classList.contains('is-view'),
-      pin: document.querySelector('.view-pin')?.textContent ?? '',
-      canvas: !!document.getElementById('wall'),
-    } : null;
-  })()`);
-  const fills = v && (v.w >= v.vw * 0.7 || v.h >= v.vh * 0.7);
-  check('the view tab shows one card, nearly fullscreen', !!v && fills && v.view && !v.canvas,
-    JSON.stringify(v));
-} else {
-  check('the view tab shows one card, nearly fullscreen', false, 'no view URL opened');
-}
+// 16. (The view action and its fullscreen tab are gone.)
 
 // 17. A card has no size limit either, and one far wider than ten cells
 // is still drawn once the wall is panned so that the cell it is found

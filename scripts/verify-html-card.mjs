@@ -71,6 +71,58 @@ check('the template card keeps its surface and padding',
   styles.note.bg !== 'rgba(0, 0, 0, 0)' && styles.note.pad === '9px 11px',
   JSON.stringify(styles.note));
 
+// A <style> block in the card's HTML is kept, with every selector
+// rewritten to the card's own id: it dresses the card and cannot reach
+// past it. The probe card carries a rule for its own cw- class, one
+// aimed at the page's body, and an animation.
+await evaluate(`(() => {
+  const cards = JSON.parse(localStorage.getItem('todaywall.layout.private') ?? '[]');
+  const probe = cards.find((c) => c.id === 'h');
+  probe.html = [
+    '<style>',
+    '  .cw-tag { color: #ffd166; font-weight: 700; }',
+    '  .cw-tag:hover { color: #06d6a0; }',
+    '  p { background-color: #123; }',
+    '  body { background-color: #f00; }',
+    '  #dock { display: none; }',
+    '  * { color: #fff; }',
+    '  @keyframes cw-blink { 0%, 100% { opacity: 0.3; } 50% { opacity: 1; } }',
+    '  .cw-tag { animation: cw-blink 1.2s infinite; }',
+    '</style>',
+    '<div class="cw-tag" style="height: 100%; padding: 8px;">tagged</div>',
+  ].join('\\n');
+  localStorage.setItem('todaywall.layout.private', JSON.stringify(cards));
+  return true;
+})()`);
+await send('Page.navigate', { url: PAGE });
+await ready();
+await evaluate(`document.getElementById('hud-private').click(); true`);
+await wait(900);
+await frames(10);
+
+const scoped = await evaluate(`(() => {
+  const card = document.querySelector('.card--custom');
+  const tag = card?.querySelector('.cw-tag');
+  const body = getComputedStyle(document.body);
+  const dock = document.getElementById('dock');
+  const innerP = card?.querySelector('.card__inner p, p');
+  return {
+    there: !!tag,
+    color: tag ? getComputedStyle(tag).color : '',
+    bodyBg: body.backgroundColor,
+    dockShown: dock ? getComputedStyle(dock).display !== 'none' : true,
+    styleText: card?.querySelector('style')?.textContent ?? '',
+  };
+})()`);
+check('the card keeps a style block scoped to itself', scoped.there && scoped.color === 'rgb(255, 209, 102)',
+  JSON.stringify(scoped));
+check('a selector aimed outside the card is dropped',
+  !/#dock|body\s*\{|\*/.test(scoped.styleText) && scoped.dockShown && scoped.bodyBg !== 'rgb(255, 0, 0)',
+  JSON.stringify(scoped));
+check('the card owns its own element selectors',
+  /#cw-h p/.test(scoped.styleText) && scoped.styleText.includes('animation-name: cw-h--cw-blink'),
+  scoped.styleText);
+
 console.log(failed ? `${failed} failed` : 'all passed');
 console.log(logs.length ? logs.slice(0, 5).join('\n') : 'no page errors');
 stop();

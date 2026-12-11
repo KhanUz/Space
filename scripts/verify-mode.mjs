@@ -1,8 +1,7 @@
 // The mode switch: settings on the dock offers edit and view. A wall in
-// view mode is a poster: pan and zoom, and a menu with view alone over a
-// card — no edit, no drag, no code — and the mode survives a reload. A
-// click on a card opens nothing in either mode: the menu's view is the
-// way to read a card fullscreen. Edit brings everything back.
+// view mode is a poster: pan and zoom only — no edit, no drag, no code,
+// no menu of the app's, and the mode survives a reload. A click on a
+// card opens nothing in either mode. Edit brings everything back.
 //
 //   PREVIEW_URL=http://localhost:4173/ node scripts/verify-mode.mjs
 //
@@ -89,8 +88,8 @@ const target = async () => {
     (await target()) === 'nothing selected' && (await menu()) === null && (await opened()) === '',
     `${await target()} · tab ${await opened()}`);
   await click(p, 'right');
-  check('edit mode: a right click on a card opens the cell menu with edit, view and delete',
-    JSON.stringify(await menu()) === JSON.stringify(['edit', 'view', 'delete']), JSON.stringify(await menu()));
+  check('edit mode: a right click on a card opens the cell menu with edit and delete',
+    JSON.stringify(await menu()) === JSON.stringify(['edit', 'delete']), JSON.stringify(await menu()));
   // Switch to view mode in settings.
   await evaluate(`document.getElementById('dock-settings').click(); true`);
   await wait(200);
@@ -102,7 +101,8 @@ const target = async () => {
 }
 
 // 2. The poster does not answer a click: neither a click nor a double
-// click on a card opens the reading tab, and no menu opens.
+// click on a card opens a reading tab, and no menu opens anywhere —
+// without the view action a poster has no menu of its own at all.
 {
   await frames(6);
   const p = await centre(-3, -2);
@@ -121,25 +121,16 @@ const target = async () => {
     const pop = document.getElementById('settings-mode-view').closest('.dock-pop');
     return pop.querySelector('.account__note').textContent;
   })()`);
-  check('settings says that a card is read from the menu in view mode',
-    note.includes('right-click a card and choose view') && !note.includes('double-click'), note.slice(0, 160));
+  check('settings says a poster only pans and zooms',
+    !note.includes('choose view') && !note.includes('double-click'), note.slice(0, 160));
 }
 
-// 3. The menu is the way to read a card: a right click on a card in view
-// mode opens it with view alone, and view asks for the reading tab. A
-// right click on an empty cell opens nothing.
+// 3. No menu on a poster: a right click on a card opens nothing of the
+// app's — the native menu stays — and an empty cell has none either.
 {
-  const p = await centre(-3, -2);
-  await click(p, 'right');
-  check('view mode: a right click on a card opens the menu with view alone',
-    JSON.stringify(await menu()) === JSON.stringify(['view']), JSON.stringify(await menu()));
-  check('view mode: the menu selects nothing', (await target()) === 'nothing selected', await target());
-  await evaluate(`document.querySelector('.cell-menu [data-act="view"]').click(); true`);
-  await wait(250);
-  const url = await opened();
-  check("view mode: view in the menu asks for the reading tab, and the menu closes",
-    url.includes('view=') && (await menu()) === null, url.slice(0, 80));
-  // An empty cell: no menu of the app's.
+  await frames(4);
+  await click(await centre(-3, -2), 'right');
+  check('view mode: a right click on a card opens no menu', (await menu()) === null, JSON.stringify(await menu()));
   await click(await centre(2, 2), 'right');
   check('view mode: a right click on an empty cell opens no menu', (await menu()) === null, JSON.stringify(await menu()));
   await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
@@ -162,7 +153,7 @@ const target = async () => {
   await click(p);
   const noTab = (await opened()) === '' && (await menu()) === null;
   await click(p, 'right');
-  const viewOnly = JSON.stringify(await menu()) === JSON.stringify(['view']);
+  const stillNone = (await menu()) === null;
   await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
   await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
   await wait(250);
@@ -179,8 +170,8 @@ const target = async () => {
   }
   const noCode = keys.a && keys.e;
   const dockItems = await evaluate(`[...document.querySelectorAll('#dock > button')].filter((b) => !b.hidden).map((b) => b.textContent)`);
-  check('after a reload: a click still opens nothing, the menu offers view alone, and no key opens a popover',
-    noTab && viewOnly && noCode, JSON.stringify({ noTab, viewOnly, noCode }));
+  check('after a reload: a click still opens nothing, no menu opens, and no key opens a popover',
+    noTab && stillNone && noCode, JSON.stringify({ noTab, stillNone, noCode }));
   check('the dock has no add or code item, in view mode too',
     !dockItems.includes('add') && !dockItems.includes('code') && dockItems.includes('settings'), JSON.stringify(dockItems));
 
@@ -193,7 +184,7 @@ const target = async () => {
   check('edit mode is the choice again', back === 'edit', back);
   await click(await centre(-3, -2), 'right');
   check('and the menu answers a right click with everything again',
-    JSON.stringify(await menu()) === JSON.stringify(['edit', 'view', 'delete']), JSON.stringify(await menu()));
+    JSON.stringify(await menu()) === JSON.stringify(['edit', 'delete']), JSON.stringify(await menu()));
 }
 
 console.log(failed ? `${failed} failed` : 'all passed');

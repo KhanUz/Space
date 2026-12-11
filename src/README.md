@@ -16,14 +16,26 @@ src/client/src/
   invites.ts     the invite popover: make a group, join one by its code
   invite-qr.ts   the invite code as a QR image, drawn client-side
   codebox.ts     the line-numbered code box every editor field uses
+  cardtemplates.ts  templates for cards: the ones that come with the app, and the user's
+                 own, kept in the browser
+  chips.ts        the rows of chips: shaders that come with the app, and templates
+  codepanel.ts    the code panel, which `code` in the settings popover opens: a shader for
+                 one card, the shader of the whole wall, and the templates
+  editwindow.ts   the edit window: the built-in cards, the templates, the shaders that come
+                 with the app, and a code area (HTML, shaders) for a card of the
+                 user's own; it adds a card, or edits one, and its second page is the
+                 shader of the whole wall
+  dialog.ts      showing a dialog as a window that also closes from
+                 outside it
   spatial.ts     which cards are near a point or in view
   layouts.ts     the layout types, the public wall, the default private wall
   templates/     the HTML of each kind of card
   sanitize.ts    DOMPurify settings for custom HTML
   cards.css      card looks, widget looks
   hud.css        the dock and its popovers, code boxes, status pill,
-                 toasts, first-run overlay
-src/shared/coords.ts  cell size and the largest card, shared with the server later
+                 toasts, first-run overlay, the edit window
+src/shared/coords.ts  cell size, and the numbers the server's card limit
+                 is taken from
 scripts/        checks that run the app in headless Chrome
 ```
 
@@ -108,8 +120,9 @@ shader is stored for each space under `todaywall.shader.<space>`.
 
 ### A card in a view tab
 
-`view` in the cell menu opens one card fullscreen in a new tab with the
-card itself (and its shaders) in the URL, so a reload finds it and the
+`view` in the cell menu (opened by a right click) opens one card
+fullscreen in a new tab with the card itself (and its shaders) in the
+URL, so a reload finds it and the
 address can be shared. A card without shaders is plain DOM there. A card
 with shaders keeps the wall's pipeline: it stays a drawable child of the
 canvas, `WallGL` takes its picture and the card's shader passes draw it
@@ -152,11 +165,86 @@ the frame loop awake; anything still costs nothing between frames.
 ## Cells and cards
 
 - A cell is 161.8 × 100 world units, a golden-ratio rectangle.
-- A card takes a rectangle of cells, up to 10 × 5.
-- With the select tool, a click selects one cell and a drag selects a
-  rectangle. The width and height fields resize the selection from its
-  top-left cell.
+- A card takes a rectangle of cells, of any size.
+- The middle button selects, on your wall in edit mode. A press takes
+  the card under the pointer whole, or the one cell there if it is
+  empty; a drag grows that selection to the cell under the pointer
+  (`rectHull` in selection.ts). A size typed in the edit window makes a
+  new card that many cells from the top-left cell of the rectangle the
+  menu was opened on. A selection has no size limit.
+- A left click selects nothing and opens no menu: it clears a selection
+  made with the middle button. The cell menu is a right click's. On
+  your wall in edit mode it has edit, view and delete, and works on the
+  selection the click is inside of, or on what was clicked. In view mode
+  it has view alone, over a card; nothing else can be done there, and a
+  click on a card opens no reading tab.
+- The menu's `edit` opens the edit window (editwindow.ts), for one of
+  two things. On empty cells, the window adds a card: a built-in one
+  fills the rectangle the menu was opened on, of that size, or the code
+  area makes a card of the user's own. On a card, the window edits that
+  card where it is and at its size, and the boxes start with the card's
+  HTML and shaders. The built-in the card already is is marked
+  (`builtinOf` in layouts.ts; a card with HTML
+  is none of them), and picking it changes
+  nothing, so the card keeps its text. Picking another built-in turns
+  the card into it and drops its HTML (`cardAsBuiltin`);
+  saving the code gives the card the HTML and shaders as
+  written (`setCardCode`), with the box of what the card shows empty
+  leaving a built-in card its look.
+- The window is a modal dialog, in the page only while it is open. The
+  built-in cards come first, one preview for each entry of
+  `CARD_PALETTE`, each laid out as the one-cell card a pick adds and
+  zoomed to the width of its place. Under them are the templates
+  (`allTemplates` in cardtemplates.ts): a click puts a template's code
+  in the HTML box, so the card becomes the template. Under them are the
+  shaders that come
+  with the app for a card (`SHADER_PRESETS` in shaders.ts, one chip for
+  each): a click puts its code in the shaders box, and the shader whose
+  code is in the box is marked. Under them is a code area with two
+  code boxes: HTML, and shaders under it, the
+  full width. The HTML has to leave something after
+  it is sanitised, and every shader has to
+  compile, before a card is
+  made or changed; otherwise the message goes under the box it is about
+  and the window stays open. Shaders without HTML are
+  refused for a new card: a shader only changes how a card is drawn. A
+  card that has HTML cannot be saved without any, for the
+  same reason.
+- The window has two pages, chosen from tabs under the title, and opens
+  on the first. The page for the card is what is described above, with a
+  row for the size of a new card (`edit-cols`, `edit-rows`) while one is
+  added: typing there changes the rectangle the card fills, from its
+  top-left cell (`resizeRect` in selection.ts). A card being edited
+  keeps its cells, so the row is hidden for it. The page for the whole
+  wall lists the shaders that come with the app for the wall and has a
+  box for one of the user's own (`edit-wall-shader`), which shows the
+  shader the wall has. `save on the wall` hands the code to
+  `setWallShader`: the window closes once the wall has it, and a shader
+  that does not compile leaves the window open, with the message under
+  the box. `remove` takes the shader off, and is off while the wall has
+  none. The dock has no add or code item any more; both were popovers
+  there, with the `A` and `E` shortcuts.
+- `code` in the settings popover opens the code panel (codepanel.ts), a
+  second dialog that wears the edit window's class for its shape. Its
+  pages are a shader for one card of my wall (the wall's cards as chips;
+  `setCardShader` in wall.ts), the shader of the whole wall
+  (`setWallShader`, told to write the shader of the private wall even
+  while another wall is shown), and the templates. A template is
+  `{ id, name, code, builtin? }`. The user's
+  are kept in localStorage `todaywall.templates`; the ones that come
+  with the app cannot be changed or removed, and saving one keeps a
+  copy. The page has an editor with a preview of the card the template
+  makes, `save template`, `add to my wall` (`addFromTemplate`: the
+  selection when its cells are empty, else the first free place for a
+  2 × 1 card from `freeSpot` in layouts.ts, else for a 1 × 1 one), and
+  `delete`. The entry is off in view mode.
 - Custom HTML put into a selection becomes one card of that size.
+- On your wall in edit mode, a drag that starts in the middle of a card
+  moves it. One that starts within a few screen pixels of an edge moves
+  that edge only (the opposite edge stays), from a corner it moves both,
+  and the card is laid out and drawn again at every size on the way.
+  `stretchCard` in layouts.ts does the cell arithmetic: whole cells, at
+  least 1 × 1, and never onto another card.
 
 ## Spaces
 
@@ -199,12 +287,28 @@ user would, through clicks, keys and what the page shows. A build leaves
 out the test hook that the dev server has, so they read nothing from the
 app's state.
 
-- `verify-build.mjs`: the dock, the public wall, the first-run overlay,
-  a click on a card, the palette, shader presets and a reload.
-- `verify-select.mjs`: the select tool, a typed size and its limit, HTML
-  put into a selection, and the card after a reload.
+- `verify-build.mjs`: the dock (with no add or code item), the public
+  wall, the first-run overlay, a click on a card, a card added and
+  shaders chosen in the edit window, and a reload.
+- `verify-select.mjs`: the selection (the middle button, a left click
+  that selects nothing, no size limit), a size typed in the edit window,
+  HTML added through it, the card after a reload, and a wide card drawn with its
+  top-left corner far off the screen.
+- `verify-edit-window.mjs`: the cell menu and the edit window: the menu
+  without the size steps, a card picked in the window, the code area
+  (HTML, HTML with shaders, a shader that does not compile, shaders
+  without HTML), editing a card (its code in the boxes, the built-in it
+  is marked, a built-in picked for it, code saved on it), the shaders
+  that come with the app (listed, clicked, saved, each of them saving on
+  a card), the size of a new card typed in the window, the page for the
+  whole wall, and the window on a small screen.
+- `verify-mode.mjs`: edit and view mode: what a click on a card opens
+  in each, what the cell menu offers in each, and the mode after a
+  reload.
 
-Both take `PREVIEW_URL` to say which page to open.
+Each takes `PREVIEW_URL` to say which page to open. The code panel has
+no check here yet: it was looked at
+once in headless Chrome, with a one-off script.
 
 ## Not built yet
 
@@ -213,6 +317,15 @@ Both take `PREVIEW_URL` to say which page to open.
   private wall is still only a separate space in one browser.
 - **Per-user Bingyan keys for the timetable** (`/v1/schedule/days`);
   the current key is the server's own.
+- **The text of a built-in card in the edit window.** The window edits
+  a card's HTML and shaders, and can turn the card into another
+  built-in one; it does not show what a built-in card is made of (a
+  note's title and body, for instance). Those can only be changed by
+  replacing the card.
+- **An edit reaching the server.** A card of HTML added while signed in
+  is copied to the server when it is added, and the copy's id is not
+  kept, so an edit changes the card on that browser's wall only.
+  `patchCard` in server.ts is ready and has no caller.
 
 ## The server
 

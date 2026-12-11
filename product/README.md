@@ -25,8 +25,9 @@ list of apps. Where you are on the wall decides what you see.
 
 ## For whom
 
-Students on campus, on a phone or a laptop, who want the day's
-information in one place and in a form they can arrange themselves.
+Students on campus, on a laptop or a desktop, who want the day's
+information in one place and in a form they can arrange themselves. The
+demo runs on PCs with a mouse and keyboard; touch is a later step.
 
 ## What makes it different
 
@@ -35,10 +36,8 @@ information in one place and in a form they can arrange themselves.
 - **Shaders.** Any card can carry a GLSL shader, and so can the whole
   wall. A shader reacts to live data: rain on the wall when it rains,
   a glow around a card whose countdown is nearly over. The user writes
-  one `effect` function and nothing else.
-- **Cards drawn on a canvas.** The wall is one canvas, and the browser
-  draws each HTML card into it, so shaders can act on real text and
-  layouts.
+  one `effect` function and nothing else. (Cards drawn by user-written
+  canvas code are a plan for later, not built.)
 - **The look follows the data.** Themes change with the weather and the
   time of day.
 
@@ -48,7 +47,7 @@ information in one place and in a form they can arrange themselves.
 
 | # | Requirement | Status |
 | --- | --- | --- |
-| 1 | Pan and zoom on one canvas, with mouse and touch | Pan and zoom done; touch untested |
+| 1 | Pan and zoom on one canvas, with mouse and touch | Done with the mouse; touch is not part of the demo |
 | 2 | Cells: select one, drag over several, resize by typing | Done |
 | 3 | Custom HTML placed in a selection as one card, up to 10 × 5 cells | Done, on the private wall |
 | 4 | A shader on any card; several in a row; a shader over the whole wall | Done |

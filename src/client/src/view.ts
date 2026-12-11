@@ -25,14 +25,19 @@ const CELL_W = 161.8, CELL_H = 100;
 
 const KINDS = ['news', 'event', 'comment', 'note', 'photo', 'widget'] as const;
 
-/** The card the URL asks for, or null when this is not a view tab. */
+/**
+ * The card the URL asks for, or null when this is not a view tab. Each
+ * field is taken from the address by name.
+ */
 function cardFromUrl(): (Pick<LayoutCard, 'kind' | 'label' | 'data' | 'html'> & {
   wCells: number; hCells: number; at: { x: number; y: number }; shaders: string;
 }) | null {
   const raw = new URLSearchParams(window.location.search).get('view');
   if (!raw) return null;
   try {
-    const v = JSON.parse(decodeURIComponent(raw));
+    // URLSearchParams has decoded the value once; the JSON is read from
+    // it as it is. Decoding again would trip on a % in the HTML.
+    const v = JSON.parse(raw);
     if (typeof v?.kind !== 'string' || !KINDS.includes(v.kind)) return null;
     return {
       kind: v.kind, label: String(v.label ?? 'card'),

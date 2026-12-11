@@ -16,6 +16,7 @@ export interface PermDb {
   gridGet(id: string): { id: string; kind: string; ownerId?: string; groupId?: string } | undefined;
   groupMembersOf(groupId: string): Array<{ userId: string; role: string }>;
   groupMemberAdd(groupId: string, userId: string, role: string): void;
+  userById(id: string): { id: string; username: string; displayName: string; isAdmin: boolean } | undefined;
 }
 
 const n2 = (v: unknown) => (v as string) ?? undefined;
@@ -53,10 +54,13 @@ export function canRead(viewer: string | null, gridId: string, db: PermDb): bool
 export function canWrite(viewer: string | null, gridId: string, db: PermDb): boolean {
   const role = visibleGridIdsFor(viewer, db).get(gridId);
   if (!role) return false;
-  // Public: any signed-in user may post (rate-limited elsewhere); private
-  // grids need edit or owner.
+  // Public: only the platform admin writes it — everyone else reads.
+  // Private grids need edit or owner.
   const grid = db.gridGet(gridId);
-  if (grid?.kind === 'public') return viewer !== null;
+  if (grid?.kind === 'public') {
+    if (viewer === null) return false;
+    return Boolean(db.userById(viewer)?.isAdmin);
+  }
   return role === 'owner' || role === 'edit';
 }
 

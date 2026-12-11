@@ -23,12 +23,16 @@ function world() {
   return { db, alice, bob, carol };
 }
 
-test('public grid readable by all, anonymous included', () => {
-  const { db } = world();
+test('public grid readable by all, writable by the admin only (PLAN 6.9)', () => {
+  const { db, alice, bob } = world();
   const pub = db.publicGridId()!;
   assert.ok(pub, 'migrate created a public grid');
   assert.equal(canRead(null, pub, db), true);
   assert.equal(canWrite(null, pub, db), false, 'anonymous cannot write');
+  assert.equal(canWrite(bob.id, pub, db), false, 'a signed-in non-admin cannot write either');
+  // alice is this world's admin: the register deps grant it in prod; here it is set by hand.
+  db.userSetAdmin(alice.id, true);
+  assert.equal(canWrite(alice.id, pub, db), true, 'the admin writes the public wall');
 });
 
 test('home grid invisible to others, writable by owner', () => {

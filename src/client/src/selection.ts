@@ -1,9 +1,10 @@
-import type { LayoutCard } from './layouts';
-import { MAX_CARD_W, MAX_CARD_H } from '../../shared/coords';
+import { codeLabel, type LayoutCard } from './layouts';
 
-// A selection is a rectangle of cells on the private wall. The user drags
-// it out with the selection tool (or clicks one cell), and the HTML they
-// write goes into it as one card of that size.
+// A selection is a rectangle of cells on the private wall. The user picks
+// it with the middle button: a press takes the card under the pointer
+// whole, or the one cell there if it is empty, and a drag grows that to
+// the cell under the pointer. The HTML they write goes into it as one
+// card of that size. A selection has no size limit.
 
 export interface CellRect {
   /** Cell of the top-left corner. */
@@ -19,31 +20,26 @@ export function singleCell(x: number, y: number): CellRect {
   return { x, y, w: 1, h: 1 };
 }
 
-/** The rectangle between two cells, each counted whole. */
-function between(anchor: number, pointer: number, max: number): { start: number; span: number } {
-  if (pointer >= anchor) {
-    return { start: anchor, span: Math.min(max, pointer - anchor + 1) };
-  }
-  // Dragged towards smaller coordinates: keep the end under the pointer.
-  const start = Math.max(anchor - max + 1, pointer);
-  return { start, span: anchor - start + 1 };
-}
-
-/** The rectangle dragged from the cell `anchor` to the cell `pointer`, cut to the largest card. */
-export function rectBetween(anchor: { x: number; y: number }, pointer: { x: number; y: number }): CellRect {
-  const cx = between(anchor.x, pointer.x, MAX_CARD_W);
-  const cy = between(anchor.y, pointer.y, MAX_CARD_H);
-  return { x: cx.start, y: cy.start, w: cx.span, h: cy.span };
-}
-
-/** The same rectangle with another size, keeping its top-left corner and staying inside the limits. */
-export function resizeRect(rect: CellRect, w: number, h: number): CellRect {
+/** The smallest rectangle that holds both rectangles. */
+export function rectHull(a: CellRect, b: CellRect): CellRect {
+  const x = Math.min(a.x, b.x);
+  const y = Math.min(a.y, b.y);
   return {
-    x: rect.x,
-    y: rect.y,
-    w: Math.max(1, Math.min(MAX_CARD_W, Math.round(w) || 1)),
-    h: Math.max(1, Math.min(MAX_CARD_H, Math.round(h) || 1)),
+    x,
+    y,
+    w: Math.max(a.x + a.w, b.x + b.w) - x,
+    h: Math.max(a.y + a.h, b.y + b.h) - y,
   };
+}
+
+/**
+ * The same rectangle with another size, keeping its top-left corner.
+ * A size is at least one cell, and one that is not a finite number
+ * (an emptied field, a pasted "1e999") is one cell.
+ */
+export function resizeRect(rect: CellRect, w: number, h: number): CellRect {
+  const side = (n: number) => (Number.isFinite(n) ? Math.max(1, Math.round(n)) : 1);
+  return { x: rect.x, y: rect.y, w: side(w), h: side(h) };
 }
 
 /** "3 × 2", the size of a rectangle in cells. */
@@ -62,11 +58,11 @@ export function touchesCard(rect: CellRect, card: LayoutCard): boolean {
 let nextHtmlId = 0;
 
 /**
- * Put HTML the user wrote into a rectangle of a private layout, as one
+ * Put code the user wrote into a rectangle of a private layout, as one
  * card of that size. A selection that lies inside a single card only
- * replaces the HTML of that card, which keeps its size. Otherwise the new
- * card takes the rectangle, and every card that covers any of its cells
- * is merged into it, that is, removed.
+ * replaces what that card shows, which keeps its size. Otherwise the
+ * new card takes the rectangle, and every card that covers any of its
+ * cells is merged into it, that is, removed.
  * `html` must already be limited to the allowlist (see sanitize.ts).
  */
 export function placeHtml(cards: LayoutCard[], rect: CellRect, html: string): LayoutCard[] {
@@ -75,13 +71,16 @@ export function placeHtml(cards: LayoutCard[], rect: CellRect, html: string): La
   const inside = only !== null &&
     rect.x >= only.cx && rect.y >= only.cy &&
     rect.x + rect.w <= only.cx + only.wCells && rect.y + rect.h <= only.cy + only.hCells;
-  if (only && inside) return cards.map((c) => (c === only ? { ...c, html } : c));
+  if (only && inside) {
+    return cards.map((c) => (c === only ? { ...c, html } : c));
+  }
   const kept = cards.filter((c) => !touchesCard(rect, c));
   return [
     ...kept,
     {
       id: `p-html-${Date.now().toString(36)}-${nextHtmlId++}`,
-      kind: 'note', label: 'HTML', cx: rect.x, cy: rect.y, wCells: rect.w, hCells: rect.h, html,
+      kind: 'note', label: codeLabel(html) || 'card', cx: rect.x, cy: rect.y, wCells: rect.w, hCells: rect.h,
+      html,
     },
   ];
 }

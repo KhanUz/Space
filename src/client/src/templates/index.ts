@@ -164,19 +164,36 @@ const TEMPLATES: Record<LayoutCard['kind'], (d: CardData) => CardTemplate> = {
   news, event, comment, note, photo, widget: widgetFrame,
 };
 
-/** The HTML inside a card element: the user's own (cleaned), or the template of its kind. */
+/**
+ * The HTML inside a card element. A card of the user's own shows the
+ * HTML they wrote. Any other card shows the template of its kind.
+ */
 export function cardMarkup(card: LayoutCard): string {
   if (card.html) return sanitizeHtml(card.html);
   // A card without data, such as one saved before cards had content, is titled by its label.
   return TEMPLATES[card.kind]({ title: card.label, ...card.data }).html;
 }
 
-/** The classes of a card element: the base class, its kind, and its theme if it asks for one. */
+/** What a clock card shows at `now`: the time and the date. */
+export function clockFace(now = new Date()): { time: string; date: string } {
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return {
+    time: `${pad(now.getHours())}:${pad(now.getMinutes())}`,
+    date: now.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' }),
+  };
+}
+
+/** The classes of a card element: the base class, its kind, and its theme if it asks for one.
+ *  A card of the user's own, with HTML, is marked
+ *  card--custom, which adds no look — it is only the hook cards.css uses
+ *  to strip the app's surface and padding, so the code alone decides
+ *  what the card looks like. */
 export function cardClassName(card: LayoutCard): string {
   const theme = card.data?.theme;
+  const own = Boolean(card.html);
   return [
     'card',
-    card.html ? 'card--custom' : TEMPLATES[card.kind](card.data ?? {}).className,
+    own ? 'card--custom' : TEMPLATES[card.kind](card.data ?? {}).className,
     theme && THEMES.includes(theme) ? `theme--${theme}` : '',
   ]
     .filter(Boolean)

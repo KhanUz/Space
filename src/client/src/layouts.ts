@@ -1,6 +1,5 @@
 import type { CardData } from './templates';
 import { SHADER_PRESETS } from './shaders';
-import { MAX_CARD_W, MAX_CARD_H } from '../../shared/coords';
 import type { CardRecord } from '../../shared/cards.ts';
 
 // Layouts for the two walls.
@@ -38,25 +37,28 @@ export interface LayoutCard {
 }
 
 /**
- * The card kinds a user can add from the palette, with the data a new card
- * of that kind starts with. The palette builds a wall live at the demo.
+ * Give a card the code written for it. `html` is already limited to the
+ * allowlist (see sanitize.ts): with some, the card shows it in place of
+ * its kind's look, and is called HTML, as a card put from the dock
+ * is; with none, a card keeps its kind's look. The shaders replace
+ * the card's, and come off when there are none.
  */
-export const CARD_PALETTE: Array<{
-  kind: LayoutCard['kind'];
-  name: string;
-  hint: string;
-  data: CardData;
-}> = [
-  { kind: 'note', name: 'note', hint: 'a short text', data: { title: 'Note', body: 'Write here' } },
-  { kind: 'news', name: 'news', hint: 'a story with a source', data: { source: 'Bingyan', title: 'News', body: 'What happened' } },
-  { kind: 'event', name: 'event', hint: 'a time and a place', data: { time: 'Fri 19:00', title: 'Event', place: 'Main hall' } },
-  { kind: 'comment', name: 'comment', hint: 'expires on its own', data: { author: 'you', expires: 'expires in 2h', body: 'Say something' } },
-  { kind: 'widget', name: 'number', hint: 'a big value and a list', data: { title: 'Widget', value: '0', lines: 'one\ntwo' } },
-  { kind: 'widget', name: 'countdown', hint: 'days left until a date', data: { look: 'countdown', title: 'Countdown', value: '0', total: '30' } },
-  { kind: 'widget', name: 'progress', hint: 'a bar per goal', data: { look: 'progress', title: 'Goals', lines: 'problems: 12/20\nchapters: 3/8' } },
-  { kind: 'widget', name: 'clock', hint: 'the time and the date', data: { look: 'clock' } },
-  { kind: 'photo', name: 'photo', hint: 'a picture and a caption', data: { theme: 'night', caption: 'A photo' } },
-];
+export function setCardCode(cards: LayoutCard[], id: string, html: string, shaders: string): LayoutCard[] {
+  return cards.map((c) => {
+    if (c.id !== id) return c;
+    return {
+      ...c,
+      html: html || undefined,
+      label: codeLabel(html) || c.label,
+      shaders: shaders || undefined,
+    };
+  });
+}
+
+/** What a card that shows code of the user's own is called, by what it shows. */
+export function codeLabel(html: string): string {
+  return html ? 'HTML' : '';
+}
 
 // ---- Public layout (admin-defined, hardcoded rect for now) ----
 
@@ -175,6 +177,28 @@ export function savePrivateLayout(cards: LayoutCard[]): void {
   }
 }
 
+/**
+ * The first place where a card of this size lies on nothing, scanning
+ * right from the origin and then down, as the cards added from the
+ * palette are placed. Null when the eight rows scanned have no room.
+ */
+export function freeSpot(cards: LayoutCard[], w: number, h: number): { x: number; y: number; w: number; h: number } | null {
+  const taken = (x: number, y: number) =>
+    cards.some((c) => x >= c.cx && x < c.cx + c.wCells && y >= c.cy && y < c.cy + c.hCells);
+  for (let y = 0; y < 8; y++) {
+    for (let x = 0; x < 8; x++) {
+      let fits = true;
+      for (let dy = 0; dy < h && fits; dy++) {
+        for (let dx = 0; dx < w && fits; dx++) {
+          if (taken(x + dx, y + dy)) fits = false;
+        }
+      }
+      if (fits) return { x, y, w, h };
+    }
+  }
+  return null;
+}
+
 /** Servant of the drag editor: move a card in cell units, no overlap. */
 export function moveCard(cards: LayoutCard[], id: string, cx: number, cy: number): LayoutCard[] {
   const card = cards.find((c) => c.id === id);
@@ -187,20 +211,64 @@ export function moveCard(cards: LayoutCard[], id: string, cx: number, cy: number
   return cards.map((c) => (c.id === id ? { ...c, cx, cy } : c));
 }
 
-/** Grow/shrink a card by whole cells (drag corner). */
+/** Grow or shrink a card by whole cells, keeping its top-left cell (a double-click). */
 export function resizeCard(
   cards: LayoutCard[], id: string, wCells: number, hCells: number,
 ): LayoutCard[] {
   const card = cards.find((c) => c.id === id);
   if (!card) return cards;
-  const w = Math.max(1, Math.min(MAX_CARD_W, wCells));
-  const h = Math.max(1, Math.min(MAX_CARD_H, hCells));
+  const w = Math.max(1, wCells);
+  const h = Math.max(1, hCells);
   const others = cards.filter((c) => c.id !== id);
   const hits = (a: LayoutCard) =>
     card.cx < a.cx + a.wCells && card.cx + w > a.cx &&
     card.cy < a.cy + a.hCells && card.cy + h > a.cy;
   if (others.some(hits)) return cards;
   return cards.map((c) => (c.id === id ? { ...c, wCells: w, hCells: h } : c));
+}
+
+/** The edges of a card that a drag moves; the others stay where they are. */
+export type CardEdges = { left: boolean; right: boolean; top: boolean; bottom: boolean };
+
+/**
+ * Resize a card by dragging some of its edges to the cell under the
+ * pointer, in whole cells. A dragged edge follows the pointer and the
+ * others stay put, so the top edge grows a card upward from its bottom,
+ * and a corner grows it both ways. An edge never crosses the one
+ * opposite it (a card is at least 1 × 1); otherwise a card may be any
+ * size. A size that would land on another card is not taken; a corner
+ * drag then takes whichever direction is free.
+ */
+export function stretchCard(
+  cards: LayoutCard[], id: string, edges: CardEdges, to: { x: number; y: number },
+): LayoutCard[] {
+  const card = cards.find((c) => c.id === id);
+  if (!card) return cards;
+  // The cell edges of the card before the drag.
+  const right = card.cx + card.wCells - 1;
+  const bottom = card.cy + card.hCells - 1;
+  const x1 = edges.left ? Math.min(to.x, right) : card.cx;
+  const x2 = edges.right ? Math.max(to.x, card.cx) : right;
+  const y1 = edges.top ? Math.min(to.y, bottom) : card.cy;
+  const y2 = edges.bottom ? Math.max(to.y, card.cy) : bottom;
+  const others = cards.filter((c) => c.id !== id);
+  const free = (x: number, y: number, w: number, h: number) =>
+    !others.some((a) =>
+      x < a.cx + a.wCells && x + w > a.cx && y < a.cy + a.hCells && y + h > a.cy,
+    );
+  // Both directions where they fit, then each on its own.
+  const tries: Array<[number, number, number, number]> = [
+    [x1, y1, x2 - x1 + 1, y2 - y1 + 1],
+    [x1, card.cy, x2 - x1 + 1, card.hCells],
+    [card.cx, y1, card.wCells, y2 - y1 + 1],
+  ];
+  const fit = tries.find(([x, y, w, h]) => free(x, y, w, h));
+  if (!fit) return cards;
+  const [cx, cy, wCells, hCells] = fit;
+  if (cx === card.cx && cy === card.cy && wCells === card.wCells && hCells === card.hCells) {
+    return cards; // the pointer is still in the cell it started in
+  }
+  return cards.map((c) => (c.id === id ? { ...c, cx, cy, wCells, hCells } : c));
 }
 
 /** Free-world-space placement for private cards (world units). */

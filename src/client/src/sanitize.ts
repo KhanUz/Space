@@ -16,8 +16,8 @@ const ATTRIBUTES = ['class', 'style', 'src', 'alt', 'href', 'title'];
 const URLS = /^(?:mailto:|\/images\/)/i;
 const MAILTO = /^mailto:/i;
 
-/** Users name their own classes with this prefix; the app's classes stay out of reach. */
-const CLASS_NAME = /^cw-[a-z0-9-]*$/i;
+/** Users name their own classes with this prefix; the app's classes stay out of reach. The clock classes are the exception: the wall fills a card that carries them (see tickClock in wall.ts). */
+const CLASS_NAME = /^(?:cw-[a-z0-9-]*|card__clock(?:-time|-date)?)$/i;
 
 const SIDES = ['top', 'right', 'bottom', 'left'];
 const CORNERS = ['top-left', 'top-right', 'bottom-right', 'bottom-left'];

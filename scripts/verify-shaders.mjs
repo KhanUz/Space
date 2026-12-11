@@ -130,7 +130,7 @@ check('a shader chain passes its picture on unflipped', chainMean < 0.08, `|pick
 // the picture), and reports speed as + down the screen.
 await openWall();
 const presets = await evaluate(`(async () =>
-  (await import('/src/shaders.ts')).SHADER_PRESETS.map((p) => [p.name, p.code])
+  (await import('/src/grid/shaders.ts')).SHADER_PRESETS.map((p) => [p.name, p.code])
 )()`);
 const byName = Object.fromEntries(presets);
 // scanlines drifts at under a pixel a second naturally, and the rain

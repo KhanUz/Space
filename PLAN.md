@@ -122,7 +122,7 @@ Checked so far in headless Chrome 158, on both render paths: the five public car
 
 1. **Selection tool:** drag a rect over cells → marquee on the world layer → candidate cells highlight; selection must resolve to a rectangle (≤ 4×3 cells for MVP); "merge" creates one card spanning those cells.
 2. **Card model v2:** a card stores `cx, cy, wCells, hCells` (merged rect), not just one cell. Server validates merged rects fit the grid and don't overlap existing cards. Unmerge = delete + re-place.
-3. **HTML templates:** 6 template functions (news, event, comment, note, photo, widget-frame) in `src/client/src/templates/` — each returns HTML string + CSS class; themes as CSS with variant classes (`plate--sunny|rainy|night|...`).
+3. **HTML templates:** 6 template functions (news, event, comment, note, photo, widget-frame) in `src/client/src/cards/render/` — each returns HTML string + CSS class; themes as CSS with variant classes (`plate--sunny|rainy|night|...`).
 4. **Native path behind feature detect:** canvas gets `content="drawable" layoutsubtree`; each card becomes a `drawable` child; paint loop draws visible cards; camera changes trigger redraw. Fallback path stays selectable for A/B testing and non-Chromium.
 5. Camera two-view transition: public ↔ home `flyTo` with fade between card sets; LOD (public view: compact cards/markers; home view: full merged cards).
 6. Expiry: TTL index + read-time filter + `card:expired` socket event; client fade-out in final 10s using server clock.
@@ -238,7 +238,7 @@ Client→server: `join {gridIds}` (≤20), `leave {gridIds}`. Server→client (p
 3. Sanitized HTML is stored on the card, compiled into a template wrapper at render time; both render paths render it identically.
 4. Length cap 4KB per card. Public-wall custom HTML ships in Phase 2 with moderation tooling.
 
-**Status (Dec 9).** The allowlist exists in the browser only: `src/client/src/sanitize.ts` cleans the HTML when it is saved and again when a card is drawn. **The server check in step 2 is not built.** Until it is, the allowlist runs only in the author's own browser, so it stops an author from breaking their own wall but would not protect anyone else. Custom HTML must not be shown on a wall that another user can see, and the stored HTML must not be trusted, before the server cleans it too on every write.
+**Status (Dec 9).** The allowlist exists in the browser only: `src/client/src/cards/sanitize.ts` cleans the HTML when it is saved and again when a card is drawn. **The server check in step 2 is not built.** Until it is, the allowlist runs only in the author's own browser, so it stops an author from breaking their own wall but would not protect anyone else. Custom HTML must not be shown on a wall that another user can see, and the stored HTML must not be trusted, before the server cleans it too on every write.
 
 ### 6.7 Integration registry (`src/server/integrations/` + `src/client/src/integrations/`)
 

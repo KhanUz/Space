@@ -84,7 +84,7 @@ Existing cards are marked **built**. Everything else is proposed for the demo.
 
 ## Notes for building
 
-- `mark` is a new card kind. It is not in `LayoutCard['kind']` or in the template table in `src/client/src/templates/index.ts` yet; add it there first.
+- `mark` is a new card kind. It is not in `LayoutCard['kind']` or in the template table in `src/client/src/cards/render/index.ts` yet; add it there first.
 - Cards 14, 15 and 21 are the only Canvas-only ones. They need a drawing function in the world layer and their own hit areas, because they do not go through the card templates.
 - Cards 24 and 25 follow the pattern of the demos in `docs/hic/demos/` (`wishing-pond`, `snowfall`). Show the HTML version when WebGL is not available.
 - Cards with tapping inside them (9, 20, 31) need interactive cards. Check `docs/hic/api-reference.md` for how taps reach a card drawn by `drawElementImage`.

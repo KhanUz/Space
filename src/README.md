@@ -5,35 +5,50 @@ server is the next milestone.
 
 ```
 src/client/src/
-  main.ts        starts the app
-  wall.ts        the wall: cards, the HUD, tools, shaders, layout storage
-  gl.ts          the WebGL 2 renderer
-  shaders.ts     shader presets, splitting, compiling, the GLSL wrapper
-  camera.ts      position and zoom, limits, animated moves
-  spaces.ts      the public and the private space, and switching between them
-  selection.ts   the selected cells and their rectangle
-  hud.ts         the dock: the pill, its popovers, the shortcuts
-  invites.ts     the invite popover: make a group, join one by its code
-  invite-qr.ts   the invite code as a QR image, drawn client-side
-  codebox.ts     the line-numbered code box every editor field uses
-  cardtemplates.ts  templates for cards: the ones that come with the app, and the user's
-                 own, kept in the browser
-  chips.ts        the rows of chips: shaders that come with the app, and templates
-  codepanel.ts    the code panel, which `code` in the settings popover opens: a shader for
-                 one card, the shader of the whole wall, and the templates
-  editwindow.ts   the edit window: the built-in cards, the templates, the shaders that come
-                 with the app, and a code area (HTML, shaders) for a card of the
-                 user's own; it adds a card, or edits one, and its second page is the
-                 shader of the whole wall
-  dialog.ts      showing a dialog as a window that also closes from
-                 outside it
-  spatial.ts     which cards are near a point or in view
-  layouts.ts     the layout types, the public wall, the default private wall
-  templates/     the HTML of each kind of card
-  sanitize.ts    DOMPurify settings for custom HTML
-  cards.css      card looks, widget looks
-  hud.css        the dock and its popovers, code boxes, status pill,
-                 toasts, first-run overlay, the edit window
+  main.ts        starts the app: the wall, or a plain page for an old
+                 ?view= address
+  wall-entry.ts  dev/e2e hooks, then `Wall`
+  wall.ts        the wall: the canvas, all the tools, layout storage; it
+                 wires every folder below together
+  server.ts      the link to the server: REST for snapshots and writes,
+                 Socket.IO for live updates
+
+  grid/          the grid the wall is: pure engine over cells
+    camera.ts      position and zoom, limits, animated moves, world <-> screen
+    spatial.ts     which cards are near a point or in view
+    selection.ts   the selected cells and their rectangle
+    layouts.ts     the layout types, the public wall, the default private wall
+    spaces.ts      the public and the private space, and switching between them
+    shaders.ts     shader presets, splitting, compiling, the GLSL wrapper
+    gl.ts          the WebGL 2 renderer
+    effects.ts     the effect layer: rain, snow and the like, over the wall
+
+  cards/         the card domain: what a card is, shows and may carry
+    sanitize.ts    DOMPurify settings for custom HTML, style scoping
+    templates.ts   templates for cards: the ones that come with the app, and
+                   the user's own, kept in the browser
+    cards.css      card looks, widget looks
+    render/        the HTML of each kind of card, and cardMarkup, which
+                   renders the markup a card element is poured into
+
+  ui/            everything a user looks at and works in beyond the canvas
+    hud.ts         the dock: the pill, its popovers, the shortcuts
+    hud.css        the dock and its popovers, code boxes, status pill,
+                   toasts, first-run overlay, the edit window
+    dialog.ts      showing a dialog as a window that also closes from
+                   outside it
+    codebox.ts     the line-numbered code box every editor field uses
+    chips.ts       the rows of chips: shaders that come with the app, and templates
+    editwindow.ts  the edit window: the templates, the shaders that come with the
+                   app, and a code area (HTML, shaders) for a card of the
+                   user's own; it adds a card, or edits one, and its second
+                   page is the shader of the whole wall
+    codepanel.ts   the code panel, which `code` in the settings popover opens: a
+                   shader for one card, the shader of the whole wall, and the
+                   templates
+    invites.ts     the invite popover: make a group, join one by its code
+    invite-qr.ts   the invite code as a QR image, drawn client-side
+
 src/shared/coords.ts  cell size, and the numbers the server's card limit
                  is taken from
 scripts/        checks that run the app in headless Chrome
@@ -131,7 +146,7 @@ the quad taking the place of the card's usual rectangle.
 
 ## Effects
 
-`src/client/src/effects.ts` is the injection surface for custom visuals.
+`src/client/src/grid/effects.ts` is the injection surface for custom visuals.
 Three kinds, any number at once:
 
 ```js
@@ -184,7 +199,7 @@ the frame loop awake; anything still costs nothing between frames.
   area makes a card of the user's own. On a card, the window edits that
   card where it is and at its size, and the boxes start with the card's
   HTML and shaders. The built-in the card already is is marked
-  (`builtinOf` in layouts.ts; a card with HTML
+  (`builtinOf` in grid/layouts.ts — the card kinds a pick adds; a card
   is none of them), and picking it changes
   nothing, so the card keeps its text. Picking another built-in turns
   the card into it and drops its HTML (`cardAsBuiltin`);
@@ -195,10 +210,10 @@ the frame loop awake; anything still costs nothing between frames.
   built-in cards come first, one preview for each entry of
   `CARD_PALETTE`, each laid out as the one-cell card a pick adds and
   zoomed to the width of its place. Under them are the templates
-  (`allTemplates` in cardtemplates.ts): a click puts a template's code
+  (`allTemplates` in cards/templates.ts): a click puts a template's code
   in the HTML box, so the card becomes the template. Under them are the
   shaders that come
-  with the app for a card (`SHADER_PRESETS` in shaders.ts, one chip for
+  with the app for a card (`SHADER_PRESETS` in grid/shaders.ts, one chip for
   each): a click puts its code in the shaders box, and the shader whose
   code is in the box is marked. Under them is a code area with two
   code boxes: HTML, and shaders under it, the
@@ -236,14 +251,14 @@ the frame loop awake; anything still costs nothing between frames.
   copy. The page has an editor with a preview of the card the template
   makes, `save template`, `add to my wall` (`addFromTemplate`: the
   selection when its cells are empty, else the first free place for a
-  2 × 1 card from `freeSpot` in layouts.ts, else for a 1 × 1 one), and
+  2 × 1 card from `freeSpot` in grid/layouts.ts, else for a 1 × 1 one), and
   `delete`. The entry is off in view mode.
 - Custom HTML put into a selection becomes one card of that size.
 - On your wall in edit mode, a drag that starts in the middle of a card
   moves it. One that starts within a few screen pixels of an edge moves
   that edge only (the opposite edge stays), from a corner it moves both,
   and the card is laid out and drawn again at every size on the way.
-  `stretchCard` in layouts.ts does the cell arithmetic: whole cells, at
+  `stretchCard` in grid/layouts.ts does the cell arithmetic: whole cells, at
   least 1 × 1, and never onto another card.
 
 ## Spaces

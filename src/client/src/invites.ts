@@ -81,10 +81,13 @@ export class InvitePop {
 
     make.addEventListener('click', () => void this.create());
     join.addEventListener('click', () => void this.join());
+    // Enter in the code joins; the composing check keeps a CJK IME's
+    // confirming Enter from joining mid-composition (229 covers Safari).
     for (const [input, run] of [[this.codeInput, () => this.join()] as const]) {
       input.addEventListener('keydown', (e) => {
         if (e.key === 'Enter') {
           e.preventDefault();
+          if (e.isComposing || e.keyCode === 229) return;
           run();
         }
       });

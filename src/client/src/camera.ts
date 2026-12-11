@@ -152,7 +152,8 @@ export class Camera {
       lastY = e.clientY;
       cancelAnimationFrame(this.raf);
       this.vx = this.vy = 0;
-      el.setPointerCapture(e.pointerId);
+      // A synthetic or already-ended pointer has nothing to capture.
+      try { el.setPointerCapture(e.pointerId); } catch { /* no active pointer */ }
     });
 
     el.addEventListener('pointermove', (e) => {
@@ -172,7 +173,7 @@ export class Camera {
     const endDrag = (e: PointerEvent) => {
       if (!dragging) return;
       dragging = false;
-      el.releasePointerCapture?.(e.pointerId);
+      try { el.releasePointerCapture(e.pointerId); } catch { /* not captured */ }
       if (moved && (Math.abs(this.vx) > 2 || Math.abs(this.vy) > 2)) this.inertia();
     };
     el.addEventListener('pointerup', endDrag);

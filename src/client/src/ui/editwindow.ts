@@ -201,12 +201,15 @@ export function editWindow(actions: EditWindowActions): EditWindow {
   // Five lines each: as many as the shader example has, so it is shown whole.
   const htmlBox = wallCodebox(
     'edit-html', 'edit-html-status', 5, '<h3>Hello</h3><p>your HTML</p>', 'HTML for the card',
+    'html',
   );
   const cssBox = wallCodebox(
     'edit-css', 'edit-css-status', 5, '.cw-greet { color: #58a6ff; }', 'CSS for the card',
+    'css',
   );
   const shaderBox = wallCodebox(
     'edit-shaders', 'edit-shaders-status', 5, SHADER_PLACEHOLDER, 'shaders for the card',
+    'glsl',
   );
   const code = one<HTMLDivElement>('edit-code');
   /** The boxes of the code area, each with the one word its field is named by.
@@ -233,6 +236,7 @@ export function editWindow(actions: EditWindowActions): EditWindow {
   // none: what is in it is what is on the wall, until it is changed.
   const wallBox = wallCodebox(
     'edit-wall-shader', 'edit-wall-shader-status', 8, SHADER_PLACEHOLDER, 'shader for the whole wall',
+    'glsl',
   );
   one<HTMLElement>('edit-wall-box').append(wallBox.el);
 

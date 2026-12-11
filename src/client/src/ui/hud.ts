@@ -499,9 +499,10 @@ export function welcomeOverlay(): { el: HTMLElement; start: HTMLElement } {
 }
 
 /** A code box with the wall's standard shape: an id that stays put, a
- *  status line and the file loader. */
+ *  status line, the file loader, and the formatter for its language. */
 export function wallCodebox(
   id: string, statusId: string, rows: number, placeholder: string, label: string,
+  kind?: 'html' | 'css' | 'glsl',
 ) {
-  return codebox({ id, statusId, rows, placeholder, label });
+  return codebox({ id, statusId, rows, placeholder, label, kind });
 }

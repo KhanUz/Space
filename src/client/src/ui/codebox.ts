@@ -19,6 +19,9 @@ export interface CodeBoxOptions {
   accept?: string;
   /** What the box is for; shown as its title and aria-label. */
   label?: string;
+  /** The language in the box, so it can be prettified on ask: HTML,
+   *  CSS, or the shader language. Left out, there is no format button. */
+  kind?: 'html' | 'css' | 'glsl';
 }
 
 export interface CodeBox {
@@ -38,6 +41,8 @@ export interface CodeBox {
   /** Called on Ctrl/Cmd+Enter, the box's gesture for "apply this". */
   onApply?: () => void;
 }
+
+import { formatCode } from './format';
 
 export function codebox(options: CodeBoxOptions): CodeBox {
   const el = document.createElement('div');
@@ -64,7 +69,8 @@ export function codebox(options: CodeBoxOptions): CodeBox {
   }
   page.append(gutter, input);
 
-  // The foot: the file loader and the status line.
+  // The foot: the file loader, the formatter when the box has a
+  // language, and the status line.
   const foot = document.createElement('div');
   foot.className = 'codebox__foot';
   const load = document.createElement('button');
@@ -76,6 +82,16 @@ export function codebox(options: CodeBoxOptions): CodeBox {
   status.className = 'codebox__status';
   if (options.statusId) status.id = options.statusId;
   foot.append(load, status);
+  let format: HTMLButtonElement | null = null;
+  if (options.kind) {
+    format = document.createElement('button');
+    format.type = 'button';
+    format.className = 'codebox__load';
+    format.textContent = 'format';
+    format.title = 'prettify the code in this box';
+    format.hidden = true; // shown once there is code to pretty
+    foot.append(format);
+  }
   const file = document.createElement('input');
   file.type = 'file';
   file.className = 'codebox__file';
@@ -90,6 +106,7 @@ export function codebox(options: CodeBoxOptions): CodeBox {
     set(code) {
       input.value = code;
       drawGutter();
+      drawFormat();
     },
     setStatus(text, kind = 'quiet') {
       status.textContent = text;
@@ -107,6 +124,7 @@ export function codebox(options: CodeBoxOptions): CodeBox {
 
   input.addEventListener('input', () => {
     drawGutter();
+    drawFormat();
     box.onChange?.();
   });
   input.addEventListener('scroll', () => {
@@ -141,6 +159,49 @@ export function codebox(options: CodeBoxOptions): CodeBox {
     }
     file.value = '';
   });
+
+  // The formatter: Prettier reads the code, reshapes it, nothing else.
+  // One press at a time — the button waits while the last one works.
+  let formatting = false;
+  format?.addEventListener('click', async () => {
+    if (formatting || !options.kind) return;
+    formatting = true;
+    format.disabled = true;
+    const before = input.value;
+    box.setStatus('formatting…');
+    const after =
+      options.kind === 'glsl' ? await formatShadersSafe(before) : await formatCode(options.kind, before);
+    formatting = false;
+    format.disabled = false;
+    if (after === before) {
+      box.setStatus(after === '' ? '' : 'already in form');
+      return;
+    }
+    // The caret keeps its place in the text by what surrounds it.
+    const pos = Math.min(input.selectionStart ?? before.length, before.length);
+    const left = before.slice(0, pos);
+    const anchor = Math.min(left.length, left.replace(/\s+$/, '').length);
+    const sharedEnd = [...after].findIndex((_, i) => after.slice(0, i + 1) !== left.slice(0, i + 1));
+    const caret = sharedEnd === -1 ? Math.min(anchor, after.length) : Math.min(anchor, sharedEnd);
+    input.value = after;
+    drawGutter();
+    input.setSelectionRange(caret, caret);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    box.setStatus('');
+  });
+
+  /** Shaders may hold several: the "---" split of the box is kept. */
+  const formatShadersSafe = async (code: string): Promise<string> => {
+    const parts = code.split(/^---[ \t]*$/m);
+    if (parts.length === 1) return formatCode('glsl', code);
+    const done = await Promise.all(parts.map((part) => formatCode('glsl', part)));
+    return done.join('---\n');
+  };
+
+  /** The format button only asks when there is code to prettify. */
+  const drawFormat = () => {
+    if (format) format.hidden = input.value.trim() === '';
+  };
 
   return box;
 }

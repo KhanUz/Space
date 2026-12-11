@@ -19,7 +19,7 @@ const WORK = '/tmp/opencode/run-all';
 /** The suites: name → { kind, script }. Server suites get a fresh data dir. */
 const SUITES = [
   { name: 'permissions', kind: 'unit', argv: ['--test', 'src/server/src/__tests__/permissions.test.ts'] },
-  { name: 'm1', kind: 'server', argv: ['scripts/verify-m1.mjs'] },
+  { name: 'm1', kind: 'server', argv: ['scripts/verify-m1.mjs'], env: { ADMIN_USERNAME: 'alice' } },
   { name: 'm4', kind: 'server', argv: ['scripts/verify-m4.mjs'] },
   { name: 'm5', kind: 'server', argv: ['scripts/verify-m5.mjs'], env: { ADMIN_HERE: 'alice', ADMIN_USERNAME: 'alice' } },
   { name: 'auth', kind: 'server', argv: ['scripts/verify-auth.mjs'], env: { ADMIN_HERE: 'alice', ADMIN_USERNAME: 'alice' }, build: true },

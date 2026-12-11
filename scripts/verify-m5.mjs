@@ -50,7 +50,14 @@ if (adminLogin.status !== 200) {
   const adminReg = await japi('/api/auth/register', { method: 'POST', body: { username: ADMIN_NAME, pin: '1234', displayName: 'Admin' } });
   adminCookie = (adminReg.headers.get('set-cookie') ?? '').split(';')[0];
 }
-const card = await (await japi('/api/cards', { method: 'POST', cookie: B.cookie, body: { cx: -900 - Math.floor(Math.random() * 200), cy: -900 - Math.floor(Math.random() * 200), wCells: 1, hCells: 1, kind: 'note', payload: { title: 'm5 target' } } })).json();
+// The report needs a card the reporter can read, and only homes and
+// the (admin-only) public wall exist: A posts the target on their own
+// home wall and reports it — the loop is about hiding, not authorship.
+const meA = await japi('/api/me', { cookie: A.cookie });
+const meABody = (await meA.json()).user ?? {};
+const homeA = meABody.gridId;
+const hA = meABody.home ?? { x: 0, y: 0 };
+const card = await (await japi('/api/cards', { method: 'POST', cookie: A.cookie, body: { gridId: homeA, cx: hA.x + 1, cy: hA.y + 1, wCells: 1, hCells: 1, kind: 'note', payload: { title: 'm5 target' } } })).json();
 const cardId = card.card.id;
 await japi('/api/reports', { method: 'POST', cookie: A.cookie, body: { cardId, reason: 'm5 test' } });
 const list = await japi('/api/admin/reports', { cookie: adminCookie });
@@ -58,12 +65,13 @@ const reports = list.status === 200 ? (await list.json()).reports ?? [] : [];
 check('admin lists reports', list.status === 200 && reports.some((r) => r.cardId === cardId), `${list.status}, ${reports.length} open`);
 const hideRes = await fetch(`${BASE}/api/admin/cards/${cardId}/hide`, { method: 'POST', headers: { cookie: adminCookie } });
 await sleep(100);
-const anonSnap = await (await japi('/api/snapshot')).json();
-check('hidden card vanishes for anonymous', hideRes.status === 200 && !anonSnap.cards.some((c) => c.id === cardId), `hide ${hideRes.status}`);
+const ownerSnap0 = await (await japi('/api/snapshot', { cookie: A.cookie })).json();
+check('hidden card vanishes for its reader', hideRes.status === 200 && !ownerSnap0.cards.some((c) => c.id === cardId), `hide ${hideRes.status}`);
 const unhideRes = await fetch(`${BASE}/api/admin/cards/${cardId}/unhide`, { method: 'POST', headers: { cookie: adminCookie } });
 await sleep(100);
-const anonSnap2 = await (await japi('/api/snapshot')).json();
-check('unhide restores the card', unhideRes.status === 200 && anonSnap2.cards.some((c) => c.id === cardId), `unhide ${unhideRes.status}`);
+// The card lives on A's home wall, so restore is read there, not anon.
+const ownerSnap = await (await japi('/api/snapshot', { cookie: A.cookie })).json();
+check('unhide restores the card', unhideRes.status === 200 && ownerSnap.cards.some((c) => c.id === cardId), `unhide ${unhideRes.status}`);
 const stranger = await japi('/api/admin/reports', { cookie: A.cookie });
 check('non-admin refused', stranger.status === 403, String(stranger.status));
 
@@ -71,7 +79,7 @@ check('non-admin refused', stranger.status === 403, String(stranger.status));
 let seen429 = false;
 let first429retry = '';
 for (let i = 0; i < 70; i++) {
-  const res = await japi('/api/cards', { method: 'POST', cookie: B.cookie, body: { cx: -800 - i, cy: -800, wCells: 1, hCells: 1, kind: 'note', payload: {} } });
+  const res = await japi('/api/cards', { method: 'POST', cookie: A.cookie, body: { gridId: homeA, cx: hA.x + (i % 7), cy: hA.y + Math.floor(i / 7) % 7, wCells: 1, hCells: 1, kind: 'note', payload: {} } });
   if (res.status === 429) {
     seen429 = true;
     first429retry = res.headers.get('retry-after') ?? '';

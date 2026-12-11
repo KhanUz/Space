@@ -54,6 +54,9 @@ await ready();
 await wait(800);
 await evaluate(`document.getElementById('hud-private').click(); true`);
 await wait(900);
+// The suites edit: the wall opens in view now, so bring the tools back.
+await evaluate(`document.getElementById('dock-settings').click(); document.getElementById('settings-mode-edit').click(); true`);
+await wait(300);
 await frames(10);
 
 // A cell's centre on screen: the camera looks at the origin, the corner
@@ -536,6 +539,9 @@ await ready();
 await wait(800);
 await evaluate(`document.getElementById('hud-private').click(); true`);
 await wait(900);
+// The suites edit: the wall opens in view now, so bring the tools back.
+await evaluate(`document.getElementById('dock-settings').click(); document.getElementById('settings-mode-edit').click(); true`);
+await wait(300);
 cards = await stored();
 check('the cards the window made survive a reload',
   cards.some((c) => c.at === '-4 1 1 1' && c.html?.includes('From the window')) &&

@@ -61,10 +61,15 @@ check('registering lights the display name on the button', (await accountButton(
 /* --- a signed-in post owns its card --- */
 // The session cookie is the browser's own; the POST carries it.
 const made = await evaluate(`(async () => {
+  // The public wall is admin-only now (PLAN 6.9), so ownership is
+  // checked on the visitor's own home wall, which answers to them.
+  const me = await fetch('/api/me').then((r) => r.json());
+  const home = me.user?.gridId;
+  const h0 = me.user?.home ?? { x: 0, y: 0 };
   const res = await fetch('/api/cards', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ cx: -5 - Math.floor(Math.random() * 400), cy: -5 - Math.floor(Math.random() * 400), wCells: 1, hCells: 1, kind: 'note', payload: { title: 'owned note' } }),
+    body: JSON.stringify({ gridId: home, cx: h0.x + Math.floor(Math.random() * 6), cy: h0.y + Math.floor(Math.random() * 6), wCells: 1, hCells: 1, kind: 'note', payload: { title: 'owned note' } }),
   });
   const body = await res.json();
   return res.status + '|' + (body.card?.id ?? '') + '|' + (body.card?.authorId ?? '');

@@ -40,6 +40,9 @@ await ready();
 await wait(800);
 await evaluate(`document.getElementById('hud-private').click(); true`);
 await wait(900);
+// The suites edit: the wall opens in view now, so bring the tools back.
+await evaluate(`document.getElementById('dock-settings').click(); document.getElementById('settings-mode-edit').click(); true`);
+await wait(300);
 await frames(10);
 
 const centre = async (cx, cy) => evaluate(`(() => {
@@ -143,8 +146,10 @@ const target = async () => {
   await send('Page.navigate', { url: PAGE });
   await ready();
   await wait(700);
-  const mode = await evaluate(`localStorage.getItem('todaywall.mode')`);
-  check('view mode survives a reload', mode === 'view', mode);
+  // View is the default and the wall opens in it again; the mode key
+  // is per account now, and a viewer in view writes no key at all.
+  const mode = await evaluate(`localStorage.getItem('todaywall.mode:guest')`);
+  check('view mode survives a reload', mode === null, mode);
   await evaluate(`document.getElementById('hud-private').click(); true`);
   await wait(800);
   await frames(6);
@@ -180,7 +185,7 @@ const target = async () => {
   await wait(200);
   await evaluate(`document.getElementById('settings-mode-edit').click(); true`);
   await wait(300);
-  const back = await evaluate(`localStorage.getItem('todaywall.mode')`);
+  const back = await evaluate(`localStorage.getItem('todaywall.mode:guest')`);
   check('edit mode is the choice again', back === 'edit', back);
   await click(await centre(-3, -2), 'right');
   check('and the menu answers a right click with everything again',

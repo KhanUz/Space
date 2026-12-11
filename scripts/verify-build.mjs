@@ -74,6 +74,9 @@ const openEditOn = async (cx, cy) => {
 // the card from its code.
 await evaluate(`document.getElementById('hud-private').click(); true`);
 await frames(20);
+// The wall opens in view now: bring the tools back before editing.
+await evaluate(`document.getElementById('dock-settings').click(); document.getElementById('settings-mode-edit').click(); true`);
+await wait(300);
 check('my wall shows the eight demo cards', await evaluate(`document.querySelectorAll('#wall .card').length`) === 8, String(await evaluate(`document.querySelectorAll('#wall .card').length`)));
 await openEditOn(-4, 3);
 await evaluate(`document.querySelector('#edit-window .edit-shader[data-name="clock"]').click(); true`);
@@ -113,6 +116,9 @@ await wait(1200);
 check('after a reload the overlay stays gone', await evaluate(`!document.getElementById('welcome')`));
 await evaluate(`document.getElementById('hud-private').click(); true`);
 await frames(20);
+// The wall opens in view now: bring the tools back before editing.
+await evaluate(`document.getElementById('dock-settings').click(); document.getElementById('settings-mode-edit').click(); true`);
+await wait(300);
 check('after a reload the added card is still there', await evaluate(`document.querySelectorAll('#wall .card').length`) === 9, String(await evaluate(`document.querySelectorAll('#wall .card').length`)));
 await shot('after-reload');
 

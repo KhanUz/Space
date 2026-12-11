@@ -27,11 +27,13 @@ const check = (name, ok, detail = '') => {
 };
 
 /* --- register two users, fresh names every run --- */
-const uname = (base) => `${base}${Math.floor(Math.random() * 1e6)}`;
-const a = await api('/api/auth/register', { method: 'POST', body: { username: uname('alice'), pin: '1234', displayName: 'Alice' } });
+// A is the admin: the public wall is admin-only (PLAN 6.9), and the
+// server grants admin to the name in ADMIN_USERNAME at registration.
+// A reused data dir has the accounts already: sign in instead.
+const a = await api('/api/auth/register', { method: 'POST', body: { username: 'alice', pin: '1234', displayName: 'Alice' } });
 const cookieA = (a.headers.get('set-cookie') ?? '').split(';')[0];
 const userA = (await a.json()).user;
-const b = await api('/api/auth/register', { method: 'POST', body: { username: uname('bob'), pin: '5678', displayName: 'Bob' } });
+const b = await api('/api/auth/register', { method: 'POST', body: { username: 'bob', pin: '5678', displayName: 'Bob' } });
 const cookieB = (b.headers.get('set-cookie') ?? '').split(';')[0];
 const userB = (await b.json()).user;
 

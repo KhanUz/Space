@@ -47,6 +47,9 @@ await ready();
 await wait(800);
 await evaluate(`document.getElementById('hud-private').click(); true`);
 await wait(900);
+// The suites edit: the wall opens in view now, so bring the tools back.
+await evaluate(`document.getElementById('dock-settings').click(); document.getElementById('settings-mode-edit').click(); true`);
+await wait(300);
 await frames(10);
 
 // Middle button drags: mousePressed with button "middle", moves, release.

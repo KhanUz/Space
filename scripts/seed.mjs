@@ -170,6 +170,11 @@ if (!db.prepare("SELECT id FROM grids WHERE kind = 'public'").get()) {
 // visitor with a home wall. Both sign in with PIN 1234.
 const admin = user('admin', 'Admin', 0, 0, true);
 const demoUser = user('user', 'User', 72, 24);
+// Three more for the group wall: each an ordinary visitor near the
+// others, so their homes show as a little cluster around the group.
+const cara = user('cara', 'Cara', 96, 40);
+const dana = user('dana', 'Dana', 96, 8);
+const evan = user('evan', 'Evan', 48, 40);
 const alice = admin;   // the suites' older name for the admin
 const bob = demoUser;  // and for the ordinary user
 
@@ -179,6 +184,9 @@ db.prepare('INSERT OR IGNORE INTO groups (id, name, owner_id, invite_code, creat
   .run(groupId, 'demo pair', alice, 'demo42', now());
 db.prepare('INSERT OR IGNORE INTO group_members (group_id, user_id, role) VALUES (?,?,?)').run(groupId, alice, 'owner');
 db.prepare('INSERT OR IGNORE INTO group_members (group_id, user_id, role) VALUES (?,?,?)').run(groupId, bob, 'member');
+for (const member of [cara, dana, evan]) {
+  db.prepare('INSERT OR IGNORE INTO group_members (group_id, user_id, role) VALUES (?,?,?)').run(groupId, member, 'member');
+}
 db.prepare(
   `INSERT OR IGNORE INTO grids (id, kind, origin_x, origin_y, w, h, group_id, internal, created_at)
    VALUES (?, 'group', ?, ?, 12, 8, ?, 0, ?)`,
@@ -228,6 +236,11 @@ card(aliceHome, 'note', 0, 1, 2, 1, { title: 'Today', body: 'Booth demo at 14:30
 // Group grid: a shared note and a plan.
 card(`group:${groupId}`, 'note', 0, 0, 2, 1, { title: 'Booth plan', body: 'alice: 10:00-14:30\nbob: 14:30-16:30\nvisitor passes: 50' }, alice);
 card(`group:${groupId}`, 'comment', 0, 1, 1, 1, { author: 'bob', expires: 'expires in 1h', body: 'See you at the booth!' }, bob, 3600);
+// One card from each of the newer members, so the shared wall reads
+// as a group effort from the start.
+card(`group:${groupId}`, 'note', 2, 0, 1, 1, { title: 'Cara', body: 'poster design drafts tonight' }, cara);
+card(`group:${groupId}`, 'comment', 3, 0, 1, 1, { author: 'dana', expires: 'expires in 3h', body: 'I can print the passes at 9.' }, dana, 3 * 3600);
+card(`group:${groupId}`, 'note', -2, 1, 2, 1, { title: 'Evan', body: 'charging cables ×4, spare keyboard' }, evan);
 
 const counts = {
   users: db.prepare('SELECT COUNT(*) c FROM users').get().c,

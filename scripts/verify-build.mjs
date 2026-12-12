@@ -40,7 +40,18 @@ check('no test hook in a build outside ?e2e', PAGE.includes('e2e') ? true : (awa
 check('the dock is built', await evaluate(`!!document.getElementById('dock') && !!document.querySelector('#dock .dock-seg')`));
 const dockItems = await evaluate(`[...document.querySelectorAll('#dock > button')].filter((b) => !b.hidden).map((b) => b.textContent).join(' ')`);
 check('the dock has no add or code item', !/\b(add|code)\b/.test(dockItems) && /templates/.test(dockItems), dockItems);
-check('five cards on the public wall', await evaluate(`document.querySelectorAll('#wall .card').length`) === 5, String(await evaluate(`document.querySelectorAll('#wall .card').length`)));
+// The public wall has no cards of the app's own. What is on it came from
+// the server: the news the feed adds, four at most on an empty wall, and
+// none without a key.
+const feed = await fetch(new URL('/api/feeds/news', PAGE)).then((r) => r.json()).catch(() => ({ payload: [] }));
+const fromFeed = Math.min(4, (feed.payload ?? []).length);
+let publicCount = -1;
+for (let i = 0; i < 50; i++) {
+  publicCount = await evaluate(`document.querySelectorAll('#wall .card').length`);
+  if (publicCount === fromFeed) break;
+  await wait(100);
+}
+check('the public wall holds only the news the feed adds, no cards of the app\'s own', publicCount === fromFeed, `${publicCount} on the wall, ${fromFeed} from the feed`);
 check('the welcome overlay shows on first run', await evaluate(`!!document.getElementById('welcome')`));
 await shot('welcome');
 await evaluate(`document.querySelector('#welcome .welcome__start').click(); true`);
@@ -48,13 +59,6 @@ await wait(400);
 check('start closes the overlay', await evaluate(`!document.getElementById('welcome')`));
 await frames(10);
 await shot('public');
-
-// A card is drawn where the page says it is: click the first card's centre.
-const hit = await evaluate(`(() => { const el = document.querySelector('#wall .card'); const r = el.getBoundingClientRect(); const x = r.left + r.width / 2, y = r.top + r.height / 2; return { x, y, what: document.elementFromPoint(x, y)?.closest('.card')?.className ?? 'nothing' }; })()`);
-check('a card takes a hit where it is drawn', /card/.test(hit.what), JSON.stringify(hit));
-await send('Input.dispatchMouseEvent', { type: 'mousePressed', x: hit.x, y: hit.y, button: 'left', buttons: 1, clickCount: 1 });
-await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: hit.x, y: hit.y, button: 'left', buttons: 0, clickCount: 1 });
-await wait(300);
 
 // A cell's centre on screen: the camera looks at the origin, the corner
 // of cell (0, 0), which is the centre of the window.
@@ -79,6 +83,15 @@ const openEditOn = async (cx, cy) => {
 // the card from its code.
 await evaluate(`document.getElementById('hud-private').click(); true`);
 await frames(20);
+
+// A card is drawn where the page says it is: click the first card's
+// centre. (My wall has the cards; the public wall may be empty.)
+const hit = await evaluate(`(() => { const el = document.querySelector('#wall .card'); const r = el.getBoundingClientRect(); const x = r.left + r.width / 2, y = r.top + r.height / 2; return { x, y, what: document.elementFromPoint(x, y)?.closest('.card')?.className ?? 'nothing' }; })()`);
+check('a card takes a hit where it is drawn', /card/.test(hit.what), JSON.stringify(hit));
+await send('Input.dispatchMouseEvent', { type: 'mousePressed', x: hit.x, y: hit.y, button: 'left', buttons: 1, clickCount: 1 });
+await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: hit.x, y: hit.y, button: 'left', buttons: 0, clickCount: 1 });
+await wait(300);
+
 // The wall opens in view now: bring the tools back before editing.
 await setMode('edit');
 await wait(300);

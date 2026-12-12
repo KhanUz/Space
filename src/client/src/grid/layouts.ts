@@ -67,50 +67,11 @@ export function codeLabel(html: string): string {
   return html ? 'HTML' : '';
 }
 
-// ---- Public layout (admin-defined, hardcoded rect for now) ----
-
-export function publicLayout(): LayoutCard[] {
-  // A row of news slots with an event and a comment, mirrored around the
-  // origin. Positions are in cells; 1 cell = 162x100 world units.
-  const cards: Array<Pick<LayoutCard, 'kind' | 'label' | 'data'>> = [
-    {
-      kind: 'news', label: 'library',
-      data: {
-        source: 'Bingyan', time: '2h',
-        title: 'Library stays open round the clock from Dec 15',
-        body: 'Reading rooms 1 to 3 keep open through the exam weeks. Bring your campus card.',
-      },
-    },
-    {
-      kind: 'news', label: 'shuttle',
-      data: {
-        source: 'Logistics', time: '5h',
-        title: 'Late shuttle line added between the two campuses',
-        body: 'Leaves every 20 minutes from 21:00 to midnight, seven days a week.',
-      },
-    },
-    {
-      kind: 'event', label: 'concert',
-      data: {
-        time: 'Fri 19:00', title: 'Winter concert', place: 'Main hall',
-        body: 'Six campus bands, one night. Free entry, seats on a first-come basis.',
-      },
-    },
-    {
-      kind: 'news', label: 'hackathon',
-      data: {
-        source: 'Bingyan', time: '1d',
-        title: 'Hackathon submissions open on Dec 11',
-        body: 'The form closes on Dec 12 at 24:00. Bring your demo to the booth on Dec 13.',
-      },
-    },
-    {
-      kind: 'comment', label: 'question',
-      data: { author: 'a student', expires: 'expires in 2h', body: 'Is anyone going to the concert on Friday?' },
-    },
-  ];
-  return cards.map((card, i) => ({ id: `pub-${i}`, cx: -2 + i, cy: 0, wCells: 1, hCells: 1, ...card }));
-}
+// ---- Public layout ----
+//
+// The public wall has no layout of the app's own. It starts empty, and
+// what is on it comes from the server: the cards the admin placed, and
+// the campus news the feed puts on it (applyNewsFeed in wall.ts).
 
 // ---- Private layout (user-editable) ----
 

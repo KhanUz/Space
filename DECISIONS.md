@@ -31,9 +31,10 @@ container** (the app) plus one volume; MongoDB is not deployed.
 ## D2 — Load check with 500 seeded cards (Dec 10)
 
 PLAN M6 item 4 asks for a load check before the rehearsal: 500 seeded
-cards, pan FPS and snapshot latency recorded here. `scripts/seed.mjs`
-adds the 500 (note/comment/news rows south-west of the demo cells, no
-two cards share a cell); `LOAD=0` skips them for the baseline. Both runs
+cards, pan FPS and snapshot latency recorded here. `LOAD=500
+scripts/seed.mjs` adds the 500 (note/comment/news rows far from the
+origin, no two cards share a cell); a plain seed adds none, which gives
+the baseline. Both runs
 below used the same built app, headless Chrome (software raster) and one
 machine, so the numbers are relative, not absolute.
 

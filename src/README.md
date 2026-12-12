@@ -423,8 +423,10 @@ poll every 60 s (scope `hot:public:read`, `Retry-After` honoured on
 429/503, last good payload kept and served); the timetable is fetched
 per viewer on demand and cached for the day in the feeds table (private:
 emitted to its owner alone); weather comes from Open-Meteo every 15 min
-without a key. A missing `BINGYAN_API_KEY` degrades to the demo layout
-with a placeholder card; the loader in `index.ts` reads the repo's
+without a key. A missing `BINGYAN_API_KEY` means no campus news: the
+public wall has no cards of the app's own, so it then shows only what
+the admin placed on it (with a key, the feed puts a row of news cards
+on a wall that has none). The loader in `index.ts` reads the repo's
 `.env` at boot, so `npm start` alone brings the key along (values the
 environment already carries win).
 

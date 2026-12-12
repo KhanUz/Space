@@ -1,8 +1,10 @@
 // Seed: demo data for a fresh server (PLAN.md M6). Run once after boot:
 //   node scripts/seed.mjs
 //  Creates admin/user (PIN 1234) — admin is the platform admin, user an
-// ordinary visitor — plus a group with a shared grid, notes, and
-// public comments — one expiring within two minutes so expiry is visible.
+// ordinary visitor — plus a group with a shared grid and notes, a home
+// wall, and comments that expire. Nothing is put on the public wall:
+// the admin places what belongs there, and the campus news feed lands
+// on it on its own. LOAD=500 adds the load-check cards (see below).
 
 import { DatabaseSync } from 'node:sqlite';
 import { scryptSync, randomBytes } from 'node:crypto';
@@ -194,22 +196,19 @@ db.prepare(
 
 const pub = 'grid:public';
 
-// Public wall: a story, an event, comments — one expiring in 2 minutes.
-card(pub, 'note', -5, 0, 2, 1, { title: 'Welcome to Today Wall', body: 'Drag to pan, scroll to zoom.\nZoom out for the public wall.' }, alice);
-card(pub, 'event', 0, 0, 1, 1, { time: 'Fri 19:00', title: 'Winter concert', place: 'Main hall', body: 'Six campus bands, one night.' }, alice);
-card(pub, 'comment', 2, 0, 1, 1, { author: 'a student', expires: 'expires in 2h', body: 'Is anyone going to the concert?' }, bob, 2 * 3600);
-card(pub, 'comment', 3, 0, 1, 1, { author: 'alice', expires: 'expires soon', body: 'Watch this one disappear…' }, alice, 120);
-card(pub, 'news', -5, -2, 1, 1, { source: 'Bingyan', time: '1d', title: 'Demo placeholder news', body: 'The server replaces this with real campus news when BINGYAN_API_KEY is set.' }, alice);
+// The public wall is left empty. The demo cards that used to be seeded
+// here made every deployment open on the same placeholders; the admin's
+// cards and the campus news feed are what is on it now.
 
-// The load check: 500 seeded cards over the public wall, clear of the
-// demo cells near the origin (which keep their places for the booth).
-// The booth never shows all of them at once, but pan and snapshot must
-// stay smooth with them in the world (PLAN.md M6). LOAD=0 skips them,
-// which is how the unseeded baseline for DECISIONS.md is measured.
-if (process.env.LOAD !== '0') {
-  let cx = -34, cy = -14; // south-west of the demo cells, which start at (-5, -2)
+// The load check is opt-in: LOAD=500 seeds that many cards over the
+// public wall, for the pan and snapshot measurement (PLAN.md M6,
+// DECISIONS.md D2, scripts/load-pan.mjs). They are not demo content, so
+// a plain seed never adds them.
+const load = Number(process.env.LOAD ?? 0);
+if (load > 0) {
+  let cx = -34, cy = -14; // far from the origin, where the wall opens
   let placed = 0;
-  for (let i = 0; placed < 500; i++) {
+  for (let i = 0; placed < load; i++) {
     const author = i % 3 === 0 ? bob : alice;
     const kinds = ['note', 'comment', 'news'];
     const kind = kinds[i % 3];
@@ -220,8 +219,8 @@ if (process.env.LOAD !== '0') {
     placed++;
     cx += 2;
     if (cx > 34) { cx = -34; cy += 2; } // rows advance one way; no cell repeats
-    // The demo cells around the origin keep their places: (-6..4)×(-3..1)
-    // belongs to them, so a load row skips straight past that band.
+    // The cells around the origin stay clear, so the wall still opens
+    // on an empty place: (-6..4)×(-3..1) is skipped by a load row.
     if (cx >= -6 && cx <= 4 && cy >= -3 && cy <= 1) cx = 6;
     if (cx > 34) { cx = -34; cy += 2; }
   }
@@ -246,6 +245,6 @@ const counts = {
   users: db.prepare('SELECT COUNT(*) c FROM users').get().c,
   grids: db.prepare('SELECT COUNT(*) c FROM grids').get().c,
   cards: db.prepare('SELECT COUNT(*) c FROM cards').get().c,
-  loadCards: process.env.LOAD === '0' ? 0 : 500,
+  loadCards: load,
 };
 console.log('seeded:', JSON.stringify(counts));

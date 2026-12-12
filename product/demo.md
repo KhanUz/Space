@@ -46,9 +46,11 @@ rehearse it twice before doors open.
 
 - [ ] `docker compose up -d --build` on the server machine; `curl
       http://IP:3000/api/health` answers `{"ok":true}`.
-- [ ] `docker compose exec app node scripts/seed.mjs` ran — alice, bob,
-      their group, public comments (one expiring two minutes after the
-      seed), news fixtures.
+- [ ] `docker compose exec app node scripts/seed.mjs` ran — the admin
+      and user accounts (PIN 1234 for both), their group (code
+      `demo42`), and the notes and comments on its wall (one expiring
+      an hour after the seed). Nothing goes on the public wall: the
+      admin's cards and the live news are what is shown there.
 - [ ] `BINGYAN_API_KEY` present in the server's `.env` and the pill
       reads `campus news · live` (or accept `demo` and say why).
 - [ ] Both machines run Chrome 157 or later and open `http://IP:3000`
@@ -57,8 +59,9 @@ rehearse it twice before doors open.
       second one (PIN 1234 for both).
 - [ ] The invite popover makes a code and a QR on request; typing the
       code on the other machine lands on the group wall.
-- [ ] The expiring comment is re-seeded shortly before the demo (it
-      lives two minutes; run the seed again if the slot is soon).
+- [ ] The group wall's expiring comment is still up at demo time (it
+      lives an hour after the seed; running the seed again on the same
+      world duplicates its cards, so reset the world for a new one).
 - [ ] `npm run verify` passed on the server machine before leaving.
 - [ ] The server machine is plugged in; so is the presenter's; a spare
       charging cable is in the bag.

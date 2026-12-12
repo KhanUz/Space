@@ -4,7 +4,7 @@ import { CELL_W, CELL_H } from '../../shared/coords';
 import { Spaces } from './grid/spaces';
 import { Dock, ModeSwitch } from './ui/hud';
 import {
-  publicLayout, loadPrivateLayout, savePrivateLayout, moveCard, stretchCard,
+  loadPrivateLayout, savePrivateLayout, moveCard, stretchCard,
   cardRecordToLayout,
   setCardCode, freeSpot,
   onPrivateLayoutSaved,
@@ -144,8 +144,8 @@ export class Wall {
   /** Whether the wall's shader reads the pointer or a click. */
   private wallReacts = false;
   private privateCards: LayoutCard[];
-  /** The public wall: the server's cards when it is reachable, demo layout otherwise. */
-  private publicCards: LayoutCard[] = publicLayout();
+  /** The public wall: the server's cards, and nothing of the app's own. Empty until the server answers. */
+  private publicCards: LayoutCard[] = [];
 
   /**
    * The cards of the wall being shown. Editing reads and writes this,
@@ -291,7 +291,7 @@ export class Wall {
     this.mode = 'view';
     this.stage.classList.add('is-viewing');
     // The server is the source of truth for the public wall; joining is
-    // fire and forget, the wall renders the demo layout until it answers.
+    // fire and forget, and the wall stays empty until it answers.
     this.attachServer();
 
     // The browser clears the canvas whenever it paints the cards, and
@@ -515,7 +515,8 @@ export class Wall {
       void this.server.health().then((h) => this.dock.showFeed(h.news ?? 'demo'));
       this.syncAccount();
       const snap = await this.server.snapshot();
-      if (snap && snap.cards.length > 0) {
+      if (snap) {
+        // An empty public wall on the server is an empty wall here too.
         this.publicCards = snap.cards.map(cardRecordToLayout);
         if (this.spaces.current !== 'private') this.rebuildIndex();
       }
@@ -647,16 +648,20 @@ export class Wall {
   /** Put the campus news feed into the news cards of the public wall. */
   private applyNewsFeed(news: Array<Record<string, string>>): void {
     const slots = this.publicCards.filter((c) => c.kind === 'news');
+    // A wall with no news card gets a row of them: one block of free
+    // cells, so the row is side by side and lies on no other card. On a
+    // wall that is empty altogether the row sits where the wall opens.
+    const fresh = this.publicCards.length === 0;
+    const row = slots.length === 0 ? freeSpot(this.publicCards, Math.min(4, news.length), 1) : null;
     news.slice(0, Math.max(slots.length, 4)).forEach((item, i) => {
       const slot = slots[i % Math.max(1, slots.length)];
       if (!slot) {
-        // No news slot left: add a card in the next free public column.
         this.publicCards.push({
           id: `news-${item.id ?? i}`,
           kind: 'news',
           label: 'news',
-          cx: -6 - i * 2,
-          cy: -2,
+          cx: row ? row.x + i - (fresh ? Math.floor(row.w / 2) : 0) : -6 - i * 2,
+          cy: row ? row.y : -2,
           wCells: 1,
           hCells: 1,
           data: {

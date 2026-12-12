@@ -15,7 +15,7 @@ import {
 } from './grid/selection';
 import { cardClassName, cardMarkup, clockFace } from './cards/render';
 import { sanitizeHtml } from './cards/sanitize';
-import { splitShaders, compileEffect, shaderAnimates, loadWallShader, saveWallShader } from './grid/shaders';
+import { splitShaders, compileEffect, shaderAnimates, shaderReacts, loadWallShader, saveWallShader } from './grid/shaders';
 import { WallGL, type CardDraw } from './grid/gl';
 import { EffectManager, type EffectFrame } from './grid/effects';
 import { ServerLink, objectToStrings, type SchedulePayload } from './server';
@@ -69,6 +69,8 @@ interface CardElement {
   shaderCode: string;
   /** Whether the card's shader reads `time`, so the wall redraws for it. */
   animates: boolean;
+  /** Whether the card's shader reads the pointer or a click, as animates does. */
+  reacts: boolean;
   /** Whether the browser was told where the card is drawn. */
   placed: boolean;
   /** The last position told to the browser, to skip calls that repeat it. */
@@ -136,10 +138,23 @@ export class Wall {
   private wallPrograms: WebGLProgram[] = [];
   private wallShaderCode: string | null = null;
   private wallAnimates = false;
+  /** Whether the wall's shader reads the pointer or a click. */
+  private wallReacts = false;
   private privateCards: LayoutCard[];
   /** The public wall: the server's cards when it is reachable, demo layout otherwise. */
   private publicCards: LayoutCard[] = publicLayout();
   private hover: string | null = null;
+  /**
+   * The pointer and the last click, in the screen uv of the canvas
+   * ((0, 0) top-left, (1, 1) bottom-right), fed to shaders as pointer,
+   * click and clickAge. Both rest at the centre until the pointer first
+   * moves; clickAge stays huge until the first press.
+   */
+  private pointerUv = { x: 0.5, y: 0.5 };
+  private clickUv = { x: 0.5, y: 0.5 };
+  private clickAt = -1e9;
+  /** When the pointer was last seen moving, so its frames can stop. */
+  private pointerMovedAt = 0;
   private dragging: { id: string; offCx: number; offCy: number } | null = null;
   /**
    * A card being resized by one of its edges or corners: the pointer
@@ -538,7 +553,7 @@ export class Wall {
         this.canvas.append(el);
         entry = {
           el, markup, className, x: 0, y: 0, w: 0, h: 0, drawn: false,
-          stale: true, scale: 1, programs: [], shaderCode: '', animates: false,
+          stale: true, scale: 1, programs: [], shaderCode: '', animates: false, reacts: false,
           placed: false, placedAt: '',
         };
         this.elements.set(card.id, entry);
@@ -576,6 +591,7 @@ export class Wall {
         entry.shaderCode = code;
         entry.programs = this.compileShaders(code);
         entry.animates = shaderAnimates(code);
+        entry.reacts = shaderReacts(code);
         // The replaced programs are dropped, so a GPU feature is not held
         // by programs that no card shows any more.
         for (const p of old) this.gl.releaseProgram(p);
@@ -714,6 +730,7 @@ export class Wall {
       this.wallPrograms = programs;
       this.wallShaderCode = kept;
       this.wallAnimates = shaderAnimates(code ?? '');
+      this.wallReacts = shaderReacts(code ?? '');
       this.markDirty();
     } else {
       // Only the check was wanted: no card is drawn with these.
@@ -798,6 +815,14 @@ export class Wall {
     };
 
     stage.addEventListener('pointermove', (e) => {
+      // The pointer's place is read before anything else, so a shader
+      // that reacts to it is fed even in view mode and mid-pan.
+      const rect = this.canvas.getBoundingClientRect();
+      this.pointerUv = {
+        x: (e.clientX - rect.left) / Math.max(rect.width, 1),
+        y: (e.clientY - rect.top) / Math.max(rect.height, 1),
+      };
+      this.pointerMovedAt = performance.now();
       // A poster does not answer: no selection, no hover, no drag cursor.
       // (Pan still works, because the camera path never reads the mode.)
       if (this.mode === 'view') return;
@@ -870,6 +895,14 @@ export class Wall {
 
     stage.addEventListener('pointerdown', (e) => {
       downAt = { x: e.clientX, y: e.clientY, button: e.button };
+      // The press is where a click shader reads its rings from; the uv
+      // is read before anything may refuse the press.
+      const rect = this.canvas.getBoundingClientRect();
+      this.clickUv = {
+        x: (e.clientX - rect.left) / Math.max(rect.width, 1),
+        y: (e.clientY - rect.top) / Math.max(rect.height, 1),
+      };
+      this.clickAt = performance.now();
       // The camera pans with the left button, so a press on a control
       // inside a card is left to the control. A middle-drag selects.
       if (this.spaces.current !== 'private' || this.mode === 'view') { downCardId = null; return; }
@@ -1571,6 +1604,13 @@ export class Wall {
     // something changes. The manager's answer covers every kind, the
     // wall's own shader is outside it.
     if (this.wallAnimates || this.effects.animates || this.anyCardAnimates()) this.dirty = true;
+    // A shader that reacts needs frames while the pointer moves (a
+    // grace window, so it settles) and while the rings of a click still
+    // spread (two seconds); a wall without one is not woken by clicks.
+    const nowMs = performance.now();
+    const reacts = this.wallReacts || this.reactsCount > 0;
+    if (reacts && nowMs - this.pointerMovedAt < 150) this.dirty = true;
+    if (reacts && nowMs - this.clickAt < 2000) this.dirty = true;
     if (this.dirty) {
       this.dirty = false;
       // The frame itself is drawn when the browser paints (canvas.onpaint),
@@ -1636,6 +1676,8 @@ export class Wall {
    * walk every card each frame to find out.
    */
   private shadedCount = 0;
+  /** How many drawn cards have a shader that reads the pointer or a click. */
+  private reactsCount = 0;
 
   /** Whether a card on screen has a shader that reads `time`. */
   private anyCardAnimates(): boolean {
@@ -1755,6 +1797,7 @@ export class Wall {
       fade: this.fade, cards,
       wall: wallShaders,
       time: fx.time,
+      ...this.pointerState(),
     });
   }
 
@@ -1772,6 +1815,15 @@ export class Wall {
         screenToWorld: (sx, sy) => cam.screenToWorld(sx, sy),
       },
       time: (performance.now() - this.started) / 1000,
+    };
+  }
+
+  /** The pointer, click and clickAge state the shaders read, in the canvas uv. */
+  private pointerState() {
+    return {
+      pointer: { ...this.pointerUv },
+      click: { ...this.clickUv },
+      clickAge: (performance.now() - this.clickAt) / 1000,
     };
   }
 
@@ -1989,6 +2041,7 @@ export class Wall {
   private applyDrawn(visible: CardElement[]): void {
     const drawnSet = new Set(visible);
     let shaded = 0;
+    let reacts = 0;
     let freshClock = false;
     for (const entry of this.elements.values()) {
       const drawn = drawnSet.has(entry);
@@ -1998,8 +2051,10 @@ export class Wall {
         entry.drawn = drawn;
       }
       if (drawn && entry.animates) shaded++;
+      if (drawn && entry.reacts) reacts++;
     }
     this.shadedCount = shaded;
+    this.reactsCount = reacts;
     if (freshClock) this.clockMinute = -1;
   }
 

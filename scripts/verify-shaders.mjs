@@ -130,9 +130,9 @@ check('a shader chain passes its picture on unflipped', chainMean < 0.08, `|pick
 // the picture), and reports speed as + down the screen.
 await openWall();
 const presets = await evaluate(`(async () =>
-  (await import('/src/grid/shaders.ts')).SHADER_PRESETS.map((p) => [p.name, p.code])
+  (await import('/src/grid/shaders.ts')).SHADER_PRESETS.map((p) => [p.name, p.where, p.code])
 )()`);
-const byName = Object.fromEntries(presets);
+const byName = Object.fromEntries(presets.map(([n, , c]) => [n, c]));
 // scanlines drifts at under a pixel a second naturally, and the rain
 // streaks at five to thirteen: both are scaled to a measurable speed,
 // which keeps the direction the code encodes (positive factor).
@@ -142,6 +142,12 @@ const SCALE = { scanlines: 5, rain: 2 };
 // match and returns noise (measured: +/- 11 px/s at zero travel). Its
 // direction is carried by the same "- time" term the four measured
 // presets were proven with; the check reviews that term instead.
+// The two chips lists the suites expect (see FALLING above and the
+// chip checks in verify-edit-window.mjs), in the order they are listed.
+const CARD_CHIP_NAMES = ['wave', 'rain on glass', 'snow', 'old paper', 'night light', 'chromatic echo', 'aquarium', 'heat shimmer', 'spotlight', 'pool', 'lantern'];
+const WALL_CHIP_NAMES = ['rain', 'aurora', 'snowfall', 'vignette', 'scanlines', 'frosted glass', 'torch', 'ripple', 'dusk'];
+// presets whose fall is checked by the "- time" term rather than a
+// measured travel (see the note above FALLING)
 const FALLING = ['snow', 'rain', 'snowfall', 'scanlines'];
 for (const name of FALLING) {
   const scale = SCALE[name] ?? 1;
@@ -228,6 +234,15 @@ const rog = byName['rain on glass'].replace(/\s+/g, ' ');
 console.log(await evaluate(`true`), '');
 check('the rain on glass preset falls by "- time" in its drop cycle',
   /fract\(hash\(cell \+ 3\.0\) - time \* speed \* 0\.12\)/.test(rog), rog.slice(0, 120));
+
+// The chip lists the suites hold must match what the presets carry,
+// against the `where` of each preset, not a name guess.
+check('the card presets match the chip list the suites expect',
+  JSON.stringify(presets.filter(([, w]) => w === 'card').map(([n]) => n)) === JSON.stringify(CARD_CHIP_NAMES),
+  JSON.stringify(presets.map(([n]) => n)));
+check('the wall presets match the chip list the suites expect',
+  JSON.stringify(presets.filter(([, w]) => w === 'wall').map(([n]) => n)) === JSON.stringify(WALL_CHIP_NAMES),
+  JSON.stringify(presets.map(([n]) => n)));
 
 await evaluate(`window.__todaywall.removeEffect('preset'); true`);
 console.log(failed === 0 ? 'all passed' : `${failed} failed`);

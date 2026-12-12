@@ -8,6 +8,17 @@
 //   color  the colour of the picture at that point, alpha not premultiplied
 //   time   seconds since the wall was shown, for animation
 //
+// Three more are there to read without being parameters (they are the
+// uniforms behind every pass; do not declare your own with these names):
+//
+//   pointer   where the pointer is, in the uv of the picture the pass
+//             draws (the wall's for a wall shader, the card's for a card
+//             shader, even outside 0..1 when it is elsewhere). It rests
+//             at the centre until the pointer first moves.
+//   click     where the pointer last went down, in the same uv.
+//   clickAge  seconds since that press; a very large number before the
+//             first one, so `clickAge < 1.0` is false until then.
+//
 // Inside it, pick(uv) reads the picture at any point, which allows
 // distortion, blur and echoes of what is elsewhere in the picture.
 //
@@ -28,17 +39,23 @@ vec4 effect(vec2 uv, vec4 color, float time) {
 }`;
 
 /** An example for the empty wall text box. */
-export const WALL_SHADER_EXAMPLE = `// rain streaks running down the whole wall
+export const WALL_SHADER_EXAMPLE = `// rain: sparse slanted threads that fall and fade as they land
 float hash(vec2 p) {
   return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
 }
 vec4 effect(vec2 uv, vec4 color, float time) {
+  // Columns tilted a little, so the fall reads slanted.
+  float x = uv.x + uv.y * 0.14;
+  vec2 cell = floor(vec2(x * 48.0, uv.y * 20.0));
+  float seed = hash(cell);
+  // The drop falls down its cell, faster where the column is seeded so.
+  float speed = 0.5 + hash(cell + 1.0) * 0.9;
+  float y = fract(seed * 7.0 - time * speed * 0.35);
+  // A short thread near the head of the drop, gone before the tail.
+  float head = smoothstep(0.75, 1.0, 1.0 - abs(y - 0.8) * 6.0);
   vec4 c = pick(uv);
-  vec2 cell = floor(uv * vec2(60.0, 30.0));
-  float speed = 0.4 + hash(cell) * 0.6;
-  float y = fract(uv.y * 30.0 - time * speed);
-  float streak = step(0.82, hash(cell)) * (1.0 - y) * step(y, 0.35);
-  c.rgb += streak * 0.35;
+  float thread = step(0.88, hash(cell + 2.0)) * head;
+  c.rgb += thread * 0.22;
   return c;
 }`;
 
@@ -117,10 +134,10 @@ vec4 effect(vec2 uv, vec4 color, float time) {
   {
     name: 'night light',
     where: 'card',
-    code: `// a soft lamp that follows a slow circle over the card
+    code: `// a lamp hanging over the pointer: what it shines on glows, the rest dims
 vec4 effect(vec2 uv, vec4 color, float time) {
   vec4 c = pick(uv);
-  vec2 lamp = vec2(0.5 + cos(time * 0.5) * 0.35, 0.5 + sin(time * 0.5) * 0.35);
+  vec2 lamp = pointer + vec2(sin(time * 0.8) * 0.01, sin(time * 1.1) * 0.01);
   vec2 stretch = vec2(1.618, 1.0);
   float light = 1.0 - smoothstep(0.0, 0.7, distance(uv * stretch, lamp * stretch));
   c.rgb *= 0.35 + light * 0.9;
@@ -189,6 +206,45 @@ vec4 effect(vec2 uv, vec4 color, float time) {
   return c;
 }`,
   },
+  {
+    name: 'pool',
+    where: 'card',
+    code: `// a click throws a pebble into the card: rings spread, the tint sways
+float hash(vec2 p) {
+  return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
+}
+vec4 effect(vec2 uv, vec4 color, float time) {
+  // A gentle idle sway, so the surface reads as water before a click.
+  vec2 wobble = vec2(
+    sin(uv.y * 11.0 + time * 1.2) * 0.004,
+    sin(uv.x * 9.0 - time * 1.0) * 0.004
+  );
+  // Rings ride out from the last click and die away.
+  float from = distance(uv, click);
+  float wave = fract(from * 8.0 - clickAge * 1.6);
+  float ring = sin(wave * 6.2832) * exp(-from * 4.0) * exp(-clickAge * 0.8);
+  vec4 c = pick(uv + wobble + normalize(uv - click + 1e-5) * ring * 0.035);
+  c.rgb *= 1.0 + ring * 0.5;
+  c.rgb += vec3(0.4, 0.6, 0.9) * max(ring, 0.0) * 0.18;
+  return c;
+}`,
+  },
+  {
+    name: 'lantern',
+    where: 'card',
+    code: `// a warm lantern swings over the pointer and breathes with its burn
+vec4 effect(vec2 uv, vec4 color, float time) {
+  vec4 c = pick(uv);
+  // The swing bends where the lantern hangs over the pointer.
+  vec2 swing = vec2(sin(time * 1.8) * 0.03, sin(time * 0.9) * 0.015);
+  float light = 1.0 - smoothstep(0.0, 0.6, distance(uv, pointer + swing));
+  // The burn flickers on two speeds, like a real flame.
+  light *= 0.92 + 0.08 * sin(time * 9.0 + sin(time * 3.7) * 2.0);
+  c.rgb *= 0.25 + light * 0.95;
+  c.rgb += vec3(1.0, 0.62, 0.28) * light * light * 0.16;
+  return c;
+}`,
+  },
   { name: 'rain', where: 'wall', code: WALL_SHADER_EXAMPLE },
   {
     name: 'aurora',
@@ -208,18 +264,28 @@ vec4 effect(vec2 uv, vec4 color, float time) {
   {
     name: 'snowfall',
     where: 'wall',
-    code: `// snow falling over the whole wall
+    code: `// fat flakes falling in slow layers, a few blown by the pointer
 float hash(vec2 p) {
   return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
 }
 vec4 effect(vec2 uv, vec4 color, float time) {
   vec4 c = pick(uv);
-  vec2 grid = vec2(50.0, 30.0);
-  vec2 p = uv * grid + vec2(sin(time * 0.4 + uv.y * 5.0) * 0.4, -time * 0.8);
-  vec2 cell = floor(p);
-  vec2 centre = vec2(cell) + vec2(0.25 + hash(cell) * 0.5, 0.25 + hash(cell + 5.0) * 0.5);
-  float flake = (1.0 - smoothstep(0.0, 0.16, distance(p, centre))) * step(0.3, hash(cell + 11.0));
-  c = mix(c, vec4(0.95, 0.97, 1.0, 1.0), flake * 0.9);
+  for (int i = 0; i < 3; i++) {
+    float layer = float(i);
+    vec2 g = vec2(40.0, 24.0) * (0.6 + layer * 0.45);
+    vec2 drift = vec2(sin(time * 0.5 + layer * 2.0) * 0.6, -time * (0.35 + layer * 0.25));
+    // The pointer pushes the nearest layer sideways, like a hand in snow.
+    vec2 near = vec2(0.5 + layer * 0.25);
+    vec2 push = (uv - pointer) * (1.0 - smoothstep(0.0, 0.45, distance(uv, pointer))) * (0.6 - layer * 0.15);
+    vec2 p = uv * g + (drift + push) * near;
+    vec2 cell = floor(p);
+    vec2 centre = vec2(cell) + vec2(0.2 + hash(cell) * 0.6, 0.2 + hash(cell + 5.0) * 0.6);
+    float d = distance(p, centre);
+    // Round soft flakes of a size that varies per cell.
+    float size = 0.10 + hash(cell + 17.0) * 0.10;
+    float flake = (1.0 - smoothstep(size * 0.4, size, d)) * step(0.35, hash(cell + 11.0));
+    c = mix(c, vec4(0.95, 0.97, 1.0, 1.0), flake * (0.9 - layer * 0.2));
+  }
   return c;
 }`,
   },
@@ -250,22 +316,47 @@ vec4 effect(vec2 uv, vec4 color, float time) {
   {
     name: 'frosted glass',
     where: 'wall',
-    code: `// the wall seen through frosted glass, with a clear circle that follows the pointer's side
+    code: `// frosted glass cleared in a small circle around the pointer
 vec4 effect(vec2 uv, vec4 color, float time) {
-  float r = 0.35 + sin(time * 0.9) * 0.05;
-  // The clear lens wanders in a slow loop over the wall.
-  vec2 lens = vec2(
-    0.5 + sin(time * 0.23) * 0.33,
-    0.5 + sin(time * 0.31 + 1.7) * 0.33
-  );
-  vec4 near = vec4(0.0);
-  near += pick(uv + vec2(0.010, 0.000));
-  near += pick(uv - vec2(0.010, 0.000));
-  near += pick(uv + vec2(0.000, 0.008));
-  near += pick(uv - vec2(0.000, 0.008));
-  vec4 blur = near * 0.25;
-  float clear = 1.0 - smoothstep(r * 0.7, r, distance(uv, lens));
+  // A light blur in four reads only: soft, never mushy.
+  vec2 s = vec2(0.004, size.y / size.x * 0.004);
+  vec4 near = pick(uv + vec2(s.x, 0.0)) + pick(uv - vec2(s.x, 0.0))
+            + pick(uv + vec2(0.0, s.y)) + pick(uv - vec2(0.0, s.y));
+  vec4 blur = mix(color, near * 0.25, 0.75);
+  // The clear lens breathes a little, and sits where the pointer is.
+  float r = 0.16 + sin(time * 0.9) * 0.02;
+  float clear = 1.0 - smoothstep(r * 0.7, r, distance(uv, pointer));
   vec4 c = mix(blur, color, clear);
+  return c;
+}`,
+  },
+  {
+    name: 'torch',
+    where: 'wall',
+    code: `// the wall stands in the dark; the pointer carries a warm torch
+vec4 effect(vec2 uv, vec4 color, float time) {
+  vec4 c = pick(uv);
+  // The flame gutters: the light wobbles around where the pointer is.
+  vec2 flame = pointer + vec2(sin(time * 3.1) * 0.012, cos(time * 2.3) * 0.008);
+  float lit = 1.0 - smoothstep(0.0, 0.45, distance(uv, flame));
+  lit *= 0.9 + 0.1 * sin(time * 7.0 + uv.y * 40.0);
+  c.rgb *= 0.12 + lit * 1.05;
+  c.rgb += vec3(1.0, 0.72, 0.35) * lit * lit * 0.20;
+  return c;
+}`,
+  },
+  {
+    name: 'ripple',
+    where: 'wall',
+    code: `// rings spread from the last click, bending the wall like water
+vec4 effect(vec2 uv, vec4 color, float time) {
+  float from = distance(uv, click);
+  // Each wavefront is a window on the ring the click lit, riding out.
+  float wave = fract(from * 6.0 - clickAge * 1.4);
+  float ring = sin(wave * 6.2832) * exp(-from * 2.5) * exp(-clickAge * 0.55);
+  vec4 c = pick(uv + normalize(uv - click + 1e-5) * ring * 0.03);
+  vec3 sheen = vec3(0.5, 0.7, 1.0);
+  c.rgb += sheen * max(ring, 0.0) * 0.35;
   return c;
 }`,
   },
@@ -318,6 +409,21 @@ export function shaderAnimates(code: string): boolean {
 }
 
 /**
+ * Whether a shader's source anywhere *uses* `pointer`, `click` or
+ * `clickAge`. Like shaderAnimates: comments and the signature go, the
+ * rest is tested. A shader that reacts needs frames while the pointer
+ * moves or while the rings of a click still spread, even when it does
+ * not read time.
+ */
+export function shaderReacts(code: string): boolean {
+  const body = code
+    .replace(/\/\/[^\n]*/g, ' ')
+    .replace(/\/\*[\s\S]*?\*\//g, ' ')
+    .replace(/vec4\s+effect\s*\([^)]*\)/g, 'vec4 effect');
+  return /\b(pointer|click|clickAge)\b/.test(body);
+}
+
+/**
  * The vertex shader of every pass: a quad. `aCorner` is (0, 0) at the
  * top-left of the picture and (1, 1) at the bottom-right, so vUv runs
  * downwards like the uv the user sees. uRect says which part of the
@@ -348,6 +454,9 @@ precision highp float;
 uniform sampler2D source;
 uniform float time;
 uniform vec2 size;
+uniform vec2 pointer;
+uniform vec2 click;
+uniform float clickAge;
 uniform float uFade;
 uniform float uFlip;
 uniform float uStraight;

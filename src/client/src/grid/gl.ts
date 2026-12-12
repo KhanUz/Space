@@ -46,6 +46,17 @@ export interface Frame {
   wall: WebGLProgram[];
   /** Seconds, for shaders that animate. */
   time: number;
+  /**
+   * The pointer, the last click, and the seconds since it, all in the
+   * screen uv of the wall canvas: (0, 0) at its top-left, (1, 1) at the
+   * bottom-right. Shaders read them as pointer, click and clickAge; a
+   * card's intermediate passes keep the wall uv (only the pass that
+   * lands the card on the wall has a rect), so a card shader sees them
+   * mapped into its own uv exactly once.
+   */
+  pointer: { x: number; y: number };
+  click: { x: number; y: number };
+  clickAge: number;
 }
 
 /** A picture a pass can draw into. */
@@ -315,7 +326,7 @@ export class WallGL {
     let u = this.uniforms.get(program);
     if (!u) {
       const at = (name: string) => gl.getUniformLocation(program, name);
-      u = { source: at('source'), time: at('time'), size: at('size'), uFade: at('uFade'), uFlip: at('uFlip'), uStraight: at('uStraight'), uRect: at('uRect') };
+      u = { source: at('source'), time: at('time'), size: at('size'), pointer: at('pointer'), click: at('click'), clickAge: at('clickAge'), uFade: at('uFade'), uFlip: at('uFlip'), uStraight: at('uStraight'), uRect: at('uRect') };
       this.uniforms.set(program, u);
     }
 
@@ -329,6 +340,26 @@ export class WallGL {
     gl.uniform1i(u.source, 0);
     gl.uniform1f(u.time, frame.time);
     gl.uniform2f(u.size, texW, texH);
+    // The pointer and the click live in the wall's uv (0..1 fractions),
+    // and are mapped into the uv of the picture this pass draws when
+    // that picture is placed on the wall (rect is set: the pass that
+    // lands a card, or a card's own single shader), so a card shader
+    // reads them in its own card coordinates exactly once.
+    let pointer = frame.pointer;
+    let click = frame.click;
+    if (rect) {
+      const span = Math.max(r[2], 1);
+      const tall = Math.max(r[3], 1);
+      const toLocal = (p: { x: number; y: number }) => ({
+        x: (p.x * canvas.width - r[0]) / span,
+        y: (p.y * canvas.height - r[1]) / tall,
+      });
+      pointer = toLocal(pointer);
+      click = toLocal(click);
+    }
+    gl.uniform2f(u.pointer, pointer.x, pointer.y);
+    gl.uniform2f(u.click, click.x, click.y);
+    gl.uniform1f(u.clickAge, frame.clickAge);
     gl.uniform1f(u.uFade, fade);
     gl.uniform1f(u.uFlip, flip);
     gl.uniform1f(u.uStraight, straight);

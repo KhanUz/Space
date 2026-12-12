@@ -107,7 +107,7 @@ export class Feeds {
   /* ----- Bingyan campus news (hot posts) ----- */
 
   private async pollNews(): Promise<void> {
-    const key = process.env.BINGYAN_API_KEY;
+    const key = process.env.BINGYAN_API_KEY ?? process.env.BINGYAN_API_KEY_PUBLIC_READ;
     if (!key) return; // graceful: the wall runs without a key (PLAN.md 2)
 
     try {
@@ -125,8 +125,8 @@ export class Feeds {
         this.log(`bingyan unexpected status ${res.status}`);
         return;
       }
-      const body = (await res.json()) as { posts?: BingyanPost[] } | BingyanPost[];
-      const posts = Array.isArray(body) ? body : (body.posts ?? []);
+      const body = (await res.json()) as { posts?: BingyanPost[]; items?: BingyanPost[] } | BingyanPost[];
+      const posts = Array.isArray(body) ? body : (body.posts ?? body.items ?? []);
       const payload = posts.map((p) => ({
         id: p.id,
         title: p.title,

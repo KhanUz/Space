@@ -6,7 +6,7 @@ import fastifyStatic from '@fastify/static';
 import fastifyMultipart from '@fastify/multipart';
 import { Server } from 'socket.io';
 import { fileURLToPath } from 'node:url';
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 
 import { openDb } from './db.ts';
@@ -15,6 +15,15 @@ import { Service } from './service.ts';
 import { registerRoutes } from './routes.ts';
 import { registerLive, getEmitter } from './live.ts';
 import { Feeds } from './feeds.ts';
+
+// The repo's .env, loaded before anything reads process.env. Values the
+// environment already carries win (a test harness passes its own), so
+// `node --env-file` callers and run-all.mjs keep behaving as before.
+const envFile = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../.env');
+for (const line of readFileSync(envFile, 'utf8').split('\n')) {
+  const m = line.match(/^\s*([A-Z_]+)\s*=\s*(.*?)\s*$/);
+  if (m && process.env[m[1]] === undefined && m[2] !== '') process.env[m[1]] = m[2];
+}
 
 const dir = path.dirname(fileURLToPath(import.meta.url));
 

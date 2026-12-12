@@ -216,13 +216,11 @@ export class Wall {
     // The stylesheet lets drawn cards take clicks (cards.css).
     this.stage.classList.add('hic-native');
 
-    // The mode switch: edit and view at the top left, next to the
-    // readout. Built first so litDock can light it before any frame.
+    // The mode toggle rides the dock: one pill that flips edit/view.
+    // Built before the dock, so litDock can light it before any frame.
     this.modeSwitch = new ModeSwitch({
       setMode: (mode) => this.setMode(mode),
-      openCode: () => this.codePanel.show(),
     });
-    document.body.append(this.modeSwitch.el);
 
     // Input is taken on the stage, which contains the canvas and the card
     // layer, so cards behave the same on both paths.
@@ -1226,7 +1224,7 @@ export class Wall {
       flyTo: (gridId) => this.flyToGrid(gridId),
     }, {
       openCode: () => this.codePanel.show(),
-    });
+    }, this.modeSwitch.el);
     document.body.append(this.dock.el);
     // The window the menu's "edit" opens (editwindow.ts). It is built
     // once, and shown for what the menu was opened on: a card to edit,

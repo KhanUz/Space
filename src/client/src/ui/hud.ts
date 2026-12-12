@@ -251,7 +251,8 @@ class AccountPop {
   }
 }
 
-/* What the mode switch needs the wall to do. */
+/* What the mode toggle needs the wall to do. UsePick keeps the code
+ * panel out of it: the toggle only flips the mode. */
 export interface ModeActions {
   /** The mode the user picked: the wall applies and keeps it. */
   setMode(mode: 'edit' | 'view'): void;
@@ -260,50 +261,43 @@ export interface ModeActions {
 }
 
 /**
- * The mode switch: a small control at the top left of the wall, beside
- * the readout. Edit is the wall as it is — cards added, dragged,
- * resized, code written. View shows the same wall with nothing of
- * that: pan and zoom, and a menu whose only entry is view, over a
- * card. No code, no change.
+ * The mode toggle: one pill on the dock, beside the space segment. A
+ * click flips the wall between edit and view — edit is the wall as it
+ * is (cards added, dragged, resized, code written); view is the same
+ * wall as a poster: pan and zoom, nothing changed. The pill reads the
+ * mode the wall is in, and its title says what a click does.
  */
 export class ModeSwitch {
-  readonly edit: HTMLButtonElement;
-  readonly view: HTMLButtonElement;
+  readonly el: HTMLButtonElement;
 
-  constructor(actions: ModeActions) {
-    const el = document.createElement('div');
-    el.className = 'mode-switch';
-    const make = (name: 'edit' | 'view') => {
-      const tab = document.createElement('button');
-      tab.type = 'button';
-      tab.className = 'mode-switch__mode';
-      tab.textContent = name;
-      tab.title = name === 'edit'
-        ? 'the wall answers: add, drag, resize, write code'
-        : 'a poster: pan and zoom — nothing can be changed here';
-      tab.id = `hud-mode-${name}`;
-      tab.addEventListener('click', () => actions.setMode(name));
-      return tab;
-    };
-    this.edit = make('edit');
-    this.view = make('view');
-    el.append(this.edit, this.view);
+  /** The mode the pill shows, so a click knows what to flip to. */
+  private mode: 'edit' | 'view' = 'view';
+
+  constructor(actions: Pick<ModeActions, 'setMode'>) {
+    const el = document.createElement('button');
+    el.type = 'button';
+    el.className = 'dock__item mode-toggle';
+    el.id = 'hud-mode';
+    el.textContent = 'view';
+    el.title = 'view: a poster that only pans and zooms — click for edit';
+    el.addEventListener('click', () => actions.setMode(this.mode === 'edit' ? 'view' : 'edit'));
     this.el = el;
-    this.sync('view');
   }
 
-  readonly el: HTMLElement;
-
   /**
-   * Light the mode the wall is in, and let edit be offered only where
-   * it changes something. `here` says whether the wall shown can be
-   * edited at all: the public wall answers only to its admin, so
-   * everyone else is offered view alone.
+   * Light the mode the wall is in, and grey the toggle out where it
+   * cannot flip: the public wall answers only to its admin, so for
+   * everyone else reading it the pill is a label, not a switch.
    */
   sync(mode: 'edit' | 'view', here = true): void {
-    this.edit.hidden = !here;
-    this.edit.classList.toggle('is-here', mode === 'edit' && here);
-    this.view.classList.toggle('is-here', mode === 'view');
+    this.mode = mode;
+    this.el.textContent = mode;
+    this.el.disabled = !here && mode === 'view';
+    this.el.title = mode === 'edit'
+      ? 'edit: the wall answers — add, drag, resize, write code — click for view'
+      : here
+        ? 'view: a poster that only pans and zooms — click for edit'
+        : 'view: this wall answers to its admin alone';
   }
 }
 
@@ -329,6 +323,8 @@ export class Dock {
     inviteActions?: InviteActions,
     /** The code panel: shaders for a card or for the wall, and templates for cards. */
     codeActions?: Pick<ModeActions, 'openCode'>,
+    /** The mode toggle pill: the wall's edit/view flip. */
+    modeToggle?: HTMLButtonElement,
   ) {
     this.el = document.createElement('div');
     this.el.id = 'dock';
@@ -366,7 +362,7 @@ export class Dock {
     help.textContent = 'help';
     help.title = 'what the gestures are — H';
 
-    this.el.append(this.status, seg, this.account.button, this.invitePop.button, this.templates, this.admin.button, help);
+    this.el.append(this.status, seg, modeToggle ?? document.createElement('button'), this.account.button, this.invitePop.button, this.templates, this.admin.button, help);
     // The popovers live in the document, above the dock (see hud.css).
     document.body.append(this.account.pop, this.admin.pop, this.invitePop.pop);
 

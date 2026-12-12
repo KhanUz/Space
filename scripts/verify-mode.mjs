@@ -1,4 +1,4 @@
-// The mode switch: settings on the dock offers edit and view. A wall in
+// The mode toggle: one pill on the dock flips edit and view. A wall in
 // view mode is a poster: pan and zoom only — no edit, no drag, no code,
 // no menu of the app's, and the mode survives a reload. A click on a
 // card opens nothing in either mode. Edit brings everything back.
@@ -9,7 +9,7 @@
 import { launch } from './cdp-lib.mjs';
 
 const PAGE = process.env.PREVIEW_URL ?? 'http://localhost:5173/';
-const { send, evaluate, onEvent, wait, frames, stop } = await launch({ width: 1400, height: 900 });
+const { send, evaluate, onEvent, wait, frames, setMode, mode, stop } = await launch({ width: 1400, height: 900 });
 const logs = [];
 onEvent((m) => {
   if (m.method === 'Runtime.exceptionThrown') logs.push(m.params.exceptionDetails.exception?.description ?? m.params.exceptionDetails.text);
@@ -41,7 +41,7 @@ await wait(800);
 await evaluate(`document.getElementById('hud-private').click(); true`);
 await wait(900);
 // The suites edit: the wall opens in view now, so bring the tools back.
-await evaluate(`document.getElementById('hud-mode-edit').click(); true`);
+await setMode('edit');
 await wait(300);
 await frames(10);
 
@@ -93,12 +93,13 @@ const target = async () => {
   await click(p, 'right');
   check('edit mode: a right click on a card opens the cell menu with edit and delete',
     JSON.stringify(await menu()) === JSON.stringify(['edit', 'delete']), JSON.stringify(await menu()));
-  // Switch to view mode on the top-left switch.
-  await evaluate(`document.getElementById('hud-mode-view').click(); true`);
+  // Flip to view on the dock toggle.
+  await setMode('view');
   await wait(300);
   const pill = await evaluate(`document.getElementById('hud').textContent`);
   check('view mode lights on the pill', pill.includes('view'), pill);
-  check('the menu of edit mode is closed by the switch', (await menu()) === null, JSON.stringify(await menu()));
+  check('the pill reads view', (await mode()) === 'view', await mode());
+  check('the menu of edit mode is closed by the toggle', (await menu()) === null, JSON.stringify(await menu()));
 }
 
 // 2. The poster does not answer a click: neither a click nor a double
@@ -116,9 +117,9 @@ const target = async () => {
     afterClick.opened === '' && afterClick.menu === null, JSON.stringify(afterClick));
   check('view mode: a double click on a card opens no reading tab either',
     afterDouble.opened === '' && afterDouble.menu === null, JSON.stringify(afterDouble));
-  // The switch's title carries what view mode means.
-  const title = await evaluate(`document.getElementById('hud-mode-view').title`);
-  check('the view pill says a poster only pans and zooms',
+  // The toggle's title carries what view mode means.
+  const title = await evaluate(`document.getElementById('hud-mode').title`);
+  check('the view toggle says a poster only pans and zooms',
     !title.includes('choose view') && !title.includes('double-click') && title.includes('pan'), title);
 }
 
@@ -175,8 +176,8 @@ const target = async () => {
     !dockItems.includes('add') && !dockItems.includes('code') && !dockItems.includes('settings')
       && dockItems.includes('templates'), JSON.stringify(dockItems));
 
-  // 5. Edit comes back from the top-left switch.
-  await evaluate(`document.getElementById('hud-mode-edit').click(); true`);
+  // 5. Edit comes back from the dock toggle.
+  await setMode('edit');
   await wait(300);
   const back = await evaluate(`localStorage.getItem('todaywall.mode:guest')`);
   check('edit mode is the choice again', back === 'edit', back);

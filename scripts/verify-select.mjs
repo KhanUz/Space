@@ -12,7 +12,7 @@
 import { launch } from './cdp-lib.mjs';
 
 const PAGE = process.env.PREVIEW_URL ?? 'http://localhost:5173/';
-const { send, evaluate, onEvent, wait, frames, stop } = await launch({ width: 1400, height: 900 });
+const { send, evaluate, onEvent, wait, frames, setMode, stop } = await launch({ width: 1400, height: 900 });
 const logs = [];
 onEvent((m) => {
   if (m.method === 'Runtime.exceptionThrown') logs.push(m.params.exceptionDetails.exception?.description ?? m.params.exceptionDetails.text);
@@ -48,7 +48,7 @@ await wait(800);
 await evaluate(`document.getElementById('hud-private').click(); true`);
 await wait(900);
 // The suites edit: the wall opens in view now, so bring the tools back.
-await evaluate(`document.getElementById('hud-mode-edit').click(); true`);
+await setMode('edit');
 await wait(300);
 await frames(10);
 

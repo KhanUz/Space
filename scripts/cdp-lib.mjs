@@ -92,6 +92,17 @@ export async function launch({ width = 1280, height = 800, scale = 1 } = {}) {
   const frames = async (n = 3) => evaluate(`new Promise((ok) => {
     let left = ${n}; const step = () => (--left > 0 ? requestAnimationFrame(step) : ok(true)); requestAnimationFrame(step);
   })`);
+  /** The dock's mode toggle: flip the wall to the mode named. The pill
+   * carries one id (`hud-mode`); its text is the mode it is in, so a
+   * click flips to the other one. */
+  const setMode = async (mode) => {
+    await evaluate(`(() => {
+      const b = document.getElementById('hud-mode');
+      if (b && b.textContent !== ${JSON.stringify(mode)} && !b.disabled) b.click();
+      return true;
+    })()`);
+  };
+  const mode = () => evaluate(`document.getElementById('hud-mode')?.textContent ?? ''`);
 
-  return { send, evaluate, onEvent, wait, frames, stop, exists: existsSync };
+  return { send, evaluate, onEvent, wait, frames, setMode, mode, stop, exists: existsSync };
 }

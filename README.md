@@ -22,10 +22,25 @@ Built for the Bingyan hackathon (campus product and multiplayer tracks).
 
 ```bash
 npm install
-npm run dev
+npm run serve
 ```
 
-Open the address Vite prints, `http://localhost:5173` by default.
+`serve` builds the client, stops any server of this checkout already on
+the port (others — test worlds, the verify suites — are left alone),
+starts the server, waits for its health answer and streams its log;
+Ctrl-C stops it. Run it again after changing anything and it just works:
+
+```bash
+npm run serve            # build + restart
+npm run restart          # restart without a rebuild (server code only)
+npm run serve -- --seed  # seed demo data into DATA_DIR first
+```
+
+`npm run dev` still starts the bare Vite dev server (client only, no
+backend) for work on styles and layout without the wall behind it.
+
+Open the address the script prints, `http://localhost:3000` by default
+(`PORT` in `.env` moves it).
 
 ## Build and check
 
@@ -36,11 +51,12 @@ npm run verify     # every check; each suite gets its own fresh server
 npm run measure    # paints per second of the built app in headless Chrome
 ```
 
-`npm run measure` needs the preview server running as well. It applies
-a still shader and an animated one through the edit window and reports the
-paints a second in each state; a wall that sleeps asks for no paints
-while only still shaders are on. The numbers come from headless Chrome
-with its software raster, so treat them as relative, not absolute.
+`npm run measure` needs the preview server running as well
+(`npm run preview`). It applies a still shader and an animated one
+through the edit window and reports the paints a second in each state;
+a wall that sleeps asks for no paints while only still shaders are on.
+The numbers come from headless Chrome with its software raster, so
+treat them as relative, not absolute.
 
 `npm run verify` needs the preview server running, and
 `google-chrome-stable` on the machine. It opens the built page and walks
@@ -48,11 +64,11 @@ through it as a user would: the first-run overlay, a click on a card,
 a card added in the edit window, shaders, the selection and a reload.
 Each run uses its own browser profile.
 
-To run the selection check and the edit window check against the dev
-server instead:
+To run the selection check and the edit window check against a server
+of this checkout instead:
 
 ```bash
-npm run dev &
+npm run serve &
 node scripts/verify-select.mjs
 node scripts/verify-edit-window.mjs
 ```

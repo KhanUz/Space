@@ -49,14 +49,15 @@ demo runs on PCs with a mouse and keyboard; touch is a later step.
 | --- | --- | --- |
 | 1 | Pan and zoom on one canvas, with mouse and touch | Done with the mouse; touch is not part of the demo |
 | 2 | Cells: select one, drag over several, resize by typing | Done |
-| 3 | Custom HTML placed in a selection as one card, up to 10 × 5 cells | Done, on the private wall |
-| 4 | A shader on any card; several in a row; a shader over the whole wall | Done |
-| 5 | A public wall with news, events and comments | News from the Bingyan poller (demo mode without a key); comments not on the UI yet |
+| 3 | Custom HTML placed in a selection as one card, up to 10 × 5 cells | Done, on the private wall (4 × 3 on the public wall) |
+| 4 | A shader on any card; several in a row; a shader over the whole wall | Done; shaders survive a reload and reach every viewer |
+| 5 | A public wall with news, events and comments | News live from the Bingyan poller (demo fixtures without a key); events placed by the admin; comments next |
 | 6 | A private wall with weather, timetable, to-dos and marks | Weather + live timetable from the Bingyan feed; clock, countdown and notes |
-| 7 | Comments that expire | Not built |
-| 8 | Accounts; a wall belongs to its owner and only they see it | Done: register/login in the dock, home grids on the server |
+| 7 | Comments that expire | Built in the server's card pipeline; no composer in the UI yet |
+| 8 | Accounts; a wall belongs to its owner and only they see it | Done: register/login in the dock, home grids on the server, the wall follows the account from browser to browser |
 | 9 | Friend groups with a shared wall, invitations and live updates | Done: invite popover with code + QR, shared grid midway between homes |
 | 10 | Weather and campus news from live sources | Done: the server polls both; demo fixtures without a key |
+| 11 | Admin tools: hide reported cards, edit the public wall | Done: reports popover, hide/restore, and the public wall answers to the admin's edit window |
 
 ### Should have
 
@@ -84,7 +85,9 @@ demo runs on PCs with a mouse and keyboard; touch is a later step.
 
 ## Permissions
 
-- **Public:** anyone can view. An account is needed to post.
+- **Public:** anyone can view. Posting and editing answer to the
+  account: the admin may add, change and move cards, and hide a card
+  that was reported; other signed-in users may report one.
 - **Group:** only members can view and post. A member's role decides
   whether they can edit.
 - **Private:** only the owner can view.

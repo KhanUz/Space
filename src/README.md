@@ -1,7 +1,8 @@
 # Implementation notes
 
-Today Wall is one TypeScript project. Today it holds the client; the
-server is the next milestone.
+Today Wall is one TypeScript project: a client (Vite) and a server
+(Fastify + Socket.IO + SQLite) sharing the card contract in
+`src/shared/`.
 
 ```
 src/client/src/
@@ -130,8 +131,10 @@ line holding only `---`, and each one takes the output of the one before.
 The wall shader uses the last part only. A shader that does not compile
 is refused, and the compiler's message is shown.
 
-Shaders on a card are stored with the card, under `shaders`. The wall
-shader is stored for each space under `todaywall.shader.<space>`.
+Shaders on a card are stored with the card, under `shaders` —
+server-side too since the cards carry their code to the database (see
+Storage, below). The wall shader is stored for each space under
+`todaywall.shader.<space>`, or in the account's prefs once signed in.
 
 ### A card in a view tab
 
@@ -277,7 +280,7 @@ in the code:
 
 ## Storage
 
-Everything is in the browser's local storage for now:
+With no account, everything is in the browser's local storage:
 
 | Key | Contents |
 | --- | --- |
@@ -286,7 +289,30 @@ Everything is in the browser's local storage for now:
 | `todaywall.welcomed` | the first-run overlay was dismissed |
 | `todaywall.spaces` | the space shown and its settings |
 
-Custom HTML is cleaned with DOMPurify in the browser before it is added.
+Signed in, the same four move to the server's `prefs` table under the
+account's id — written through on every save, restored at sign-in, so
+the wall follows the user from browser to browser.
+
+Custom HTML is cleaned with DOMPurify in the browser before it is
+added, and filtered again by the server's sanitizer before it is
+stored — the shipped allowlist, cut to the same shape on both ends
+(see sanitize.ts in client and server).
+
+## Who may edit what
+
+The wall shown decides who its editor is:
+
+- **My wall** (the private space) — its owner, once signed in. A signed-out
+  visitor has a private wall of their own in the browser, not on the
+  server.
+- **The public wall** — the platform admin alone (`ADMIN_USERNAME`).
+  Everyone else reads it in view mode: the mode toggle greys out and a
+  right click on a card shows the browser's own menu, not the wall's.
+
+`mayEditHere` in wall.ts is the single client-side switch; the server
+enforces the same rule per request (`canWrite` in permissions.ts), so a
+doctored client still writes nothing. Drags and resizes of remote cards
+patch their `cx, cy, wCells, hCells` on the server when the drag ends.
 
 ## Checks
 
@@ -327,20 +353,18 @@ once in headless Chrome, with a one-off script.
 
 ## Not built yet
 
-- **Accounts on the client.** The server has them (register/login with a
-  PIN); the wall does not ask for them yet and posts anonymously, so the
-  private wall is still only a separate space in one browser.
 - **Per-user Bingyan keys for the timetable** (`/v1/schedule/days`);
-  the current key is the server's own.
+  the schedule is the server key's own account's day for every viewer.
 - **The text of a built-in card in the edit window.** The window edits
   a card's HTML and shaders, and can turn the card into another
   built-in one; it does not show what a built-in card is made of (a
   note's title and body, for instance). Those can only be changed by
   replacing the card.
-- **An edit reaching the server.** A card of HTML added while signed in
-  is copied to the server when it is added, and the copy's id is not
-  kept, so an edit changes the card on that browser's wall only.
-  `patchCard` in server.ts is ready and has no caller.
+- **Comment cards in the UI.** The kind, its expiry and the server's
+  expiry pipeline are built; the dock has no composer for one yet.
+- **Editing another user's public card.** `ownCard` answers to the
+  author alone, so the admin, who may hide a reported card, cannot edit
+  or delete one that is not theirs.
 
 ## The server
 
@@ -369,8 +393,9 @@ MongoDB was planned first and replaced: the data model is joins all the
 way down, expiry needs a push event a TTL index cannot give, and one
 database file an agent can inspect beats a daemon for this scale. Tables
 in `db.ts`: `users, sessions, grids, grid_access, groups, group_members,
-cards, widget_items, reports, feeds, images, kv`. Cards carry their slot
-values as a JSON payload; `expires_at` is filtered at read time and
+cards, widget_items, reports, feeds, images, kv, prefs`. Cards carry
+their slot values as a JSON payload plus the custom `html`, `css` and
+`shaders` columns; `expires_at` is filtered at read time and
 swept every tick, because the client needs `card:expired` to animate the
 card away.
 
@@ -394,17 +419,39 @@ travels to a socket that may not read it. Events: `card:created`,
 ### Feeds
 
 The server is the only caller of third-party APIs. Bingyan hot posts
-poll every 60 s (scope `hot:public:read`, 30/min upstream limit,
-`Retry-After` honoured on 429/503, last good payload kept and served);
-weather comes from Open-Meteo every 15 min without a key. A missing
-`BINGYAN_API_KEY` degrades to the demo layout with a placeholder card.
+poll every 60 s (scope `hot:public:read`, `Retry-After` honoured on
+429/503, last good payload kept and served); the timetable is fetched
+per viewer on demand and cached for the day in the feeds table (private:
+emitted to its owner alone); weather comes from Open-Meteo every 15 min
+without a key. A missing `BINGYAN_API_KEY` degrades to the demo layout
+with a placeholder card; the loader in `index.ts` reads the repo's
+`.env` at boot, so `npm start` alone brings the key along (values the
+environment already carries win).
+
+### Accounts and prefs
+
+Register and login are `POST /api/auth/register|login` (name + PIN,
+scrypt-hashed; sets an `HttpOnly` session cookie and returns a bearer
+token the client keeps per account for a signature-free re-sign-in).
+Sign-in is what turns the private wall server-backed: the layout, the
+templates, the wall shader and the space settings flush to the `prefs`
+table on change and on sign-out (hooks wired in wall.ts), and the
+leaving account's shelf is written back before another account
+restores its own.
 
 ### Checks
 
 ```bash
 node --test src/server/src/__tests__/permissions.test.ts   # permissions, no daemon
-node scripts/verify-m1.mjs       # two-user live sync + privacy (server running)
+node scripts/verify-m1.mjs       # two-user live sync + privacy
+node scripts/verify-m4.mjs       # group invites, roles, live updates
+node scripts/verify-m5.mjs       # reports, admin hide/unhide, rate limits
+node scripts/verify-html-card.mjs  # sanitised HTML + CSS, restored on reload
+node scripts/verify-shaders.mjs    # card shaders compile, run, persist
 ```
+
+`npm run verify` runs them all, each against its own fresh server and
+world; see the root README.
 
 ## Known limits
 

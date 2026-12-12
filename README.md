@@ -92,8 +92,10 @@ curl http://IP:3000/api/health      # -> {"ok":true, ...}
 
 | Variable | Meaning |
 | --- | --- |
-| `BINGYAN_API_KEY` | campus news from the Bingyan Open Platform; the wall runs fine without it |
-| `ADMIN_USERNAME` | the account that may hide reported cards |
+| `BINGYAN_API_KEY` | campus news and timetables from the Bingyan Open Platform (scopes: `hot:public:read`, `schedule:self:read`); the wall runs fine without it |
+| `BINGYAN_API_KEY_PUBLIC_READ` | a spare key the poller falls back to |
+| `ADMIN_USERNAME` | the account that may edit the public wall and hide reported cards |
+| `USER_USERNAME` | the second demo account, for the two-machine demo |
 | `PORT` | host port for the app (default 3000) |
 
 The demo speaks plain HTTP on `http://IP:PORT`; put a reverse proxy such
@@ -101,6 +103,9 @@ as nginx or Caddy in front for HTTPS if a domain exists. Everything the
 server keeps — the database file and uploaded photos — is in the
 `todaywall-data` volume, so `docker compose down` does not lose it. Data
 leaves with `docker compose down -v`.
+
+The same checkout without Docker: `npm run serve` after `npm install`
+(builds the client and starts the server; `--seed` seeds demo data).
 
 ### Client only (no backend)
 

@@ -89,8 +89,23 @@ check('joining says you are in', /you are in/.test(await note()), await note());
 await shot('groups-join');
 
 /* --- the guest flies to the group wall --- */
-const gridId = await evaluate(`fetch('/api/snapshot').then((r)=>r.json()).then((s)=>s.grids.find((g)=>g.kind==='group')?.id ?? '')`);
+// The join answer itself names the grid: the guest is its member, so
+// this run's group is pinned by id — no guess among the group grids a
+// seeded server also carries (and none of those reads the guest).
+const sessionGrids = await evaluate(`(async () => {
+  // Accept again (idempotent membership) to get the grid id in-page,
+  // then read it back through the snapshot this guest can see.
+  const join = await fetch('/api/invitations/accept', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ code: '${code}' }),
+  }).then((r) => r.json());
+  return join.gridId ?? '';
+})()`);
+const gridId = String(sessionGrids ?? '');
 check('the guest sees the group grid in the snapshot', /^group:/.test(gridId), gridId);
+const seen = await evaluate(`fetch('/api/snapshot').then((r)=>r.json()).then((s)=>{const g=s.grids.find((g)=>g.id==='${gridId}');return g ? String(g.visible) : 'absent';})`);
+check('the joined grid is visible to the guest', seen === 'true', seen);
 await evaluate(`document.querySelector('.invite__go')?.click(); true`);
 await wait(900);
 const camX = await evaluate(`window.__todaywall ? 'hook' : 'none'`);
@@ -112,6 +127,71 @@ const post = await evaluate(`(async () => {
   return res.status + '|' + (body.card?.authorId ?? '');
 })()`);
 check('the guest posts to the group grid (server truth)', /^200|201/.test(post) && /\|/.test(post), post);
+
+/* --- the member on another machine sees the card live --- */
+// A second tab with its own session: Target.createTarget + a flat
+// session, so its cookies are its own. It signs in as a third member,
+// joins with the code, and must see the group's cards live — and the
+// card the guest posts after it joined arrive through the socket,
+// with no reload and no fetching of its own.
+const { targetId } = await send('Target.createTarget', { url: 'about:blank' });
+const attach = await send('Target.attachToTarget', { targetId, flatten: true });
+const tab = attach.sessionId;
+const tabSend = (method, params = {}) => send(method, { ...params, sessionId: tab });
+const tabEvaluate = async (expression) => {
+  const res = await tabSend('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true });
+  if (res.exceptionDetails) throw new Error(`in the tab: ${res.exceptionDetails.exception?.description ?? ''}`);
+  return res.result.value;
+};
+await tabSend('Runtime.enable');
+await tabSend('Page.enable');
+await tabSend('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
+await tabSend('Page.navigate', { url: PAGE });
+for (let i = 0; i < 60; i++) { if (await tabEvaluate(`!!document.getElementById('dock')`)) break; await wait(100); }
+await tabEvaluate(`document.querySelector('#welcome .welcome__start')?.click(); true`);
+const MEMBER = `mem${Math.floor(Math.random() * 1e6)}`;
+await tabEvaluate(`document.getElementById('dock-account').click(); true`);
+await tabEvaluate(`(()=>{const set=(id,v)=>{const el=document.getElementById(id);el.value=v;el.dispatchEvent(new Event('input',{bubbles:true}));};set('account-name','${MEMBER}');set('account-pin','1234');set('account-display','${MEMBER}');})(); true`);
+await tabEvaluate(`document.getElementById('account-register')?.click(); true`);
+for (let i = 0; i < 30; i++) { const n = await tabEvaluate(`document.getElementById('account-note')?.textContent`); if (n && n !== 'making the wall…') break; await wait(200); }
+if ((await tabEvaluate(`document.getElementById('dock-account').textContent`)) === 'sign in') {
+  await tabEvaluate(`document.getElementById('account-signin')?.click(); true`);
+  for (let i = 0; i < 30; i++) { const n = await tabEvaluate(`document.getElementById('account-note')?.textContent`); if (n && n !== 'signing in…') break; await wait(200); }
+}
+check('the third member signs in its own tab', (await tabEvaluate(`document.getElementById('dock-account').textContent`)) !== 'sign in');
+await tabEvaluate(`document.getElementById('dock-groups').click(); true`);
+await tabEvaluate(`(()=>{const el=document.getElementById('invite-code');el.value='${code}';el.dispatchEvent(new Event('input',{bubbles:true}));})(); true`);
+await tabEvaluate(`document.getElementById('invite-join')?.click(); true`);
+for (let i = 0; i < 30; i++) { const n = await tabEvaluate(`document.getElementById('invite-note')?.textContent`); if (n && !/joining/.test(n)) break; await wait(200); }
+check('the third member joins with the code', /you are in/.test(await tabEvaluate(`document.getElementById('invite-note')?.textContent`)), await tabEvaluate(`document.getElementById('invite-note')?.textContent`));
+// The count is re-read from the page's own wall state at each step —
+// a fetch here would only say what the server already knows, not what
+// the tab has taken in. The wall holds every remote card in one list;
+// how many of them belong to the group grid is the live question.
+const countInTab = () => tabEvaluate(`document.querySelectorAll('#wall .card').length`);
+await wait(1200);
+// The live part: ANOTHER card goes up as the guest — the tab must
+// show it with no reload, no fetch of its own.
+const before = await countInTab();
+const second = await evaluate(`(async () => {
+  const res = await fetch('/api/cards', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ gridId: '${gridId}', cx: ${gx}, cy: ${Number(gy) + 1}, wCells: 1, hCells: 1, kind: 'note', payload: { title: 'live probe' } }),
+  });
+  return String(res.status);
+})()`);
+check('the second post of the guest answers', second === '201' || second === '200', second);
+// The card arrives as card:created on the room; the wall lays it out
+// within a frame or two. Wait, then count twice with a settle between.
+let after = before;
+for (let i = 0; i < 10; i++) {
+  await wait(700);
+  after = await countInTab();
+  if (after > before) break;
+}
+check('the tab of the member takes the card live, no reload', after === before + 1, `${before} → ${after}`);
+await send('Target.closeTarget', { targetId });
 
 console.log(failed ? `${failed} FAILED` : 'all passed');
 console.log(logs.length ? logs.slice(0, 6).join('\n') : 'no page errors');

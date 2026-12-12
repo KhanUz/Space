@@ -57,7 +57,15 @@ export class ServerLink {
   private socket: Socket | null = null;
   state: ServerState = { connected: false, user: null, news: [] };
   private listeners = new Set<Listener>();
-
+  /** Grid rooms joined so far; re-joined on every (re)connect. */
+  private rooms = new Set<string>(['grid:public']);
+  /** Card event handlers, re-attached whenever a socket is opened. */
+  private cardHandlers: {
+    created?: (card: CardRecord) => void;
+    updated?: (card: CardRecord) => void;
+    deleted?: (e: { id: string; gridId: string }) => void;
+    expired?: (e: { ids: string[] }) => void;
+  } | null = null;
   onChange(fn: Listener): void {
     this.listeners.add(fn);
   }
@@ -76,16 +84,7 @@ export class ServerLink {
       return false; // offline: the wall stays on localStorage
     }
 
-    this.socket = io({ transports: ['websocket', 'polling'] });
-    this.socket.on('connect', () => {
-      this.state.connected = true;
-      this.tell();
-    });
-    this.socket.on('disconnect', () => {
-      this.state.connected = false;
-      this.tell();
-    });
-
+    this.openSocket();
     try {
       const me = await fetch('/api/me').then((r) => r.json()) as {
         user: ServerState['user'];
@@ -96,6 +95,33 @@ export class ServerLink {
     }
     this.tell();
     return true;
+  }
+
+  /** Tear the socket down and open a new one: the session cookie
+   * changed (a sign-in or a sign-out), and rooms and listeners ride
+   * the socket, so the fresh one needs them re-attached. The connect
+   * handler re-joins the remembered rooms; the server binds the new
+   * cookie to it at the handshake. */
+  private reopen(): void {
+    this.socket?.disconnect();
+    this.openSocket();
+  }
+
+  private openSocket(): void {
+    this.socket = io({ transports: ['websocket', 'polling'] });
+    this.socket.on('connect', () => {
+      this.state.connected = true;
+      // The rooms ride the socket: a fresh one needs them again. The
+      // server reads the session cookie of this same origin at the
+      // handshake, so a reconnect after sign-in rejoins as the member.
+      this.socket?.emit('join', { gridIds: [...this.rooms] });
+      if (this.cardHandlers) this.attachCardEvents();
+      this.tell();
+    });
+    this.socket.on('disconnect', () => {
+      this.state.connected = false;
+      this.tell();
+    });
   }
 
   /** Initial data for a viewer: the grids and cards they may see. */
@@ -115,6 +141,13 @@ export class ServerLink {
     expired?: (e: { ids: string[] }) => void;
   }): void {
     if (!this.socket) return;
+    this.cardHandlers = handlers;
+    this.attachCardEvents();
+  }
+
+  private attachCardEvents(): void {
+    const handlers = this.cardHandlers;
+    if (!this.socket || !handlers) return;
     this.socket.on('card:created', (c) => handlers.created?.(c));
     this.socket.on('card:updated', (c) => handlers.updated?.(c));
     this.socket.on('card:deleted', (e) => handlers.deleted?.(e));
@@ -125,8 +158,11 @@ export class ServerLink {
     this.socket?.emit('join', { gridIds: ['grid:public'] });
   }
 
-  /** Join extra grid rooms (a group's shared wall) after they appear. */
+  /** Join extra grid rooms (a group's shared wall) after they appear.
+   * The rooms list is kept, so a reconnect — say, right after signing
+   * in — re-joins every one of them as the fresh session's member. */
   joinGrids(gridIds: string[]): void {
+    for (const id of gridIds) this.rooms.add(id);
     this.socket?.emit('join', { gridIds });
   }
 
@@ -192,6 +228,9 @@ export class ServerLink {
       await fetch('/api/auth/logout', { method: 'POST' });
     } catch { /* away: the cookie dies with the session anyway */ }
     this.state.user = null;
+    // The socket re-handshakes cookieless: its rooms are re-joined and
+    // the server then treats it as the anonymous viewer it is again.
+    this.reopen();
     this.tell();
   }
 
@@ -255,6 +294,7 @@ export class ServerLink {
       const user = (data as { user?: ServerState['user'] }).user;
       if (!user) return { error: 'no user in the answer' };
       this.state.user = user;
+      this.reopen();
       this.tell();
       return { user };
     } catch {

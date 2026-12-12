@@ -5,6 +5,7 @@ import type { Server, Socket } from 'socket.io';
 import type { Db } from './db.ts';
 import type { Feeds } from './feeds.ts';
 import { canRead, roleIn } from './permissions.ts';
+import { SESSION_COOKIE_NAME } from './service.ts';
 import type { CardRecord } from '../../shared/cards.ts';
 
 export interface Emitter {
@@ -19,15 +20,28 @@ export interface Emitter {
 const MAX_ROOMS = 20;
 
 export function registerLive(io: Server, db: Db, feeds: Feeds): void {
-  // socket → authenticated user
+  // socket → authenticated user. The session cookie rides the websocket
+  // handshake of the same origin, so the user is known at connection;
+  // the `auth` event remains as a fallback for a client that connects
+  // before the cookie was set (a sign-in while the wall is open).
   const userIds = new WeakMap<Socket, string | null>();
 
+  const userOfToken = (token: string | undefined): string | null => {
+    if (!token) return null;
+    const session = db.sessionGet(token);
+    return session && new Date(session.expiresAt).getTime() > Date.now() ? session.userId : null;
+  };
+  const cookieToken = (socket: Socket): string | undefined => {
+    const raw = socket.handshake.headers.cookie ?? '';
+    const pair = raw.split(/;\s*/).find((c) => c.startsWith(`${SESSION_COOKIE_NAME}=`));
+    return pair?.slice(SESSION_COOKIE_NAME.length + 1) || undefined;
+  };
+
   io.on('connection', (socket) => {
-    userIds.set(socket, null);
+    userIds.set(socket, userOfToken(cookieToken(socket)));
 
     socket.on('auth', ({ token }: { token?: string }) => {
-      const session = token ? db.sessionGet(token) : undefined;
-      userIds.set(socket, session && new Date(session.expiresAt).getTime() > Date.now() ? session.userId : null);
+      userIds.set(socket, userOfToken(token));
     });
 
     socket.on('join', ({ gridIds }: { gridIds?: string[] }) => {

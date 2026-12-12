@@ -43,6 +43,13 @@ const startServer = async (dir, serve, extraEnv = {}) => {
   const env = {
     ...process.env,
     ...extraEnv,
+    // A test world is keyless by design: its news and timetables are the
+    // same on every run. A real key on this machine (or in the repo's
+    // .env, which the server reads on its own) would fetch live data
+    // instead. Empty counts as no key, and a value already set is one
+    // the .env loader leaves alone.
+    BINGYAN_API_KEY: '',
+    BINGYAN_API_KEY_PUBLIC_READ: '',
     DATA_DIR: dir,
     PORT: String(PORT),
     ...(serve === 'dist' ? { DIST_DIR: `${ROOT}dist/client` } : {}),

@@ -1,6 +1,6 @@
 /* The dock and the edit window: the pill, its popovers, the code boxes,
-   the status pill, toasts and the welcome overlay. Colours come from
-   the tokens in index.html. */
+   the status pill, the mode switch, toasts and the welcome overlay.
+   Colours come from the tokens in index.html. */
 
 /* ---- the dock pill ---- */
 
@@ -77,6 +77,40 @@
 .dock-feed:hover {
   background: var(--surface-2);
   color: var(--text);
+}
+
+/* ---- mode switch: edit and view at the top left ---- */
+
+/* A small two-pill control beside the readout. Edit shows only where
+   the wall shown can be edited (the public wall answers to its admin
+   alone); view always. The mode the wall is in is lit, as the space
+   shown is lit on the dock. */
+.mode-switch {
+  position: fixed;
+  left: 12px;
+  top: 44px;
+  z-index: 10;
+  display: flex;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--bg) 78%, transparent);
+  backdrop-filter: blur(8px);
+  border: 1px solid var(--border);
+}
+
+.mode-switch__mode {
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-faint);
+  padding: 2px 10px;
+}
+
+.mode-switch__mode.is-here {
+  background: var(--surface-2);
+  color: var(--text);
+  font-weight: 600;
 }
 
 /* ---- account popover ---- */

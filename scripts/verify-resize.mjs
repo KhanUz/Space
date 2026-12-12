@@ -48,6 +48,9 @@ await ready();
 await wait(800);
 await evaluate(`document.getElementById('hud-private').click(); true`);
 await wait(900);
+// Everything here needs the wall answering: edit on the top-left switch.
+await evaluate(`document.getElementById('hud-mode-edit').click(); true`);
+await wait(300);
 await frames(10);
 
 // The camera looks at the origin, the corner of cell (0, 0), in the
@@ -244,9 +247,7 @@ const rgb = (p) => `rgb(${p.map((v) => Math.round(v)).join(', ')})`;
 
 // 9. A wall in view mode is a poster: the edges are not grips.
 {
-  await evaluate(`document.getElementById('dock-settings').click(); true`);
-  await wait(200);
-  await evaluate(`document.getElementById('settings-mode-view').click(); true`);
+  await evaluate(`document.getElementById('hud-mode-view').click(); true`);
   await wait(300);
   const before = await stored('wide');
   const g = grips(box(before));
@@ -255,9 +256,7 @@ const rgb = (p) => `rgb(${p.map((v) => Math.round(v)).join(', ')})`;
   const after = await stored('wide');
   check('view mode: no resize cursor on an edge, and the edge does not resize',
     cursor === 'default' && is(after, -4, -3, 3, 2), `${cursor}, ${shape(after)}`);
-  await evaluate(`document.getElementById('dock-settings').click(); true`);
-  await wait(200);
-  await evaluate(`document.getElementById('settings-mode-edit').click(); true`);
+  await evaluate(`document.getElementById('hud-mode-edit').click(); true`);
   await wait(300);
 }
 

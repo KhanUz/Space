@@ -2,7 +2,7 @@ import { Camera, isControl } from './grid/camera';
 import { SpatialIndex, cellAt, type Entity } from './grid/spatial';
 import { CELL_W, CELL_H } from '../../shared/coords';
 import { Spaces } from './grid/spaces';
-import { Dock } from './ui/hud';
+import { Dock, ModeSwitch } from './ui/hud';
 import {
   publicLayout, loadPrivateLayout, savePrivateLayout, moveCard, stretchCard,
   cardRecordToLayout,
@@ -163,13 +163,16 @@ export class Wall {
   private reach = { x: 0, y: 0 };
   /**
    * The mode the wall answers in: edit, everything; view, nothing but
-   * pan and zoom. Picked in the settings popover and kept across reloads,
+   * pan and zoom. Picked on the mode switch at the top left and kept
+   * across reloads, so a wall set out as a poster stays one.
    * so a wall set out as a poster stays one.
    */
   private mode: 'edit' | 'view' = 'edit';
   private server = new ServerLink();
   /** The dock: the pill and its popovers. */
   private dock!: Dock;
+  /** The mode switch at the top left: edit, or a read-only view. */
+  private modeSwitch!: ModeSwitch;
   /** The status pill's idle timer. */
   private idleTimer: number | undefined;
   private dirty = true;
@@ -212,6 +215,14 @@ export class Wall {
     this.stage = document.getElementById('stage') as HTMLElement;
     // The stylesheet lets drawn cards take clicks (cards.css).
     this.stage.classList.add('hic-native');
+
+    // The mode switch: edit and view at the top left, next to the
+    // readout. Built first so litDock can light it before any frame.
+    this.modeSwitch = new ModeSwitch({
+      setMode: (mode) => this.setMode(mode),
+      openCode: () => this.codePanel.show(),
+    });
+    document.body.append(this.modeSwitch.el);
 
     // Input is taken on the stage, which contains the canvas and the card
     // layer, so cards behave the same on both paths.
@@ -651,15 +662,15 @@ export class Wall {
   private litDock(): void {
     this.dock.litSpace(this.spaces.current);
     // The public wall answers to its admin alone: everyone else is a
-    // viewer there, and the settings popover does not offer edit.
+    // viewer there, so the switch does not offer edit.
     const here = this.spaces.current === 'private' || this.server.state.user?.isAdmin === true;
-    this.dock.settings.sync(this.mode, here);
+    this.modeSwitch.sync(this.mode, here);
     // The stage class carries the mode to the CSS: no grab cursors or
     // drawn affordances on a wall that cannot be changed.
     this.stage.classList.toggle('is-viewing', this.mode === 'view');
   }
 
-  /** The mode the settings popover set. Edit brings the tools back. */
+  /** The mode the top-left switch set. Edit brings the tools back. */
   private setMode(mode: 'edit' | 'view'): void {
     if (mode === this.mode) return;
     this.mode = mode;
@@ -1048,7 +1059,7 @@ export class Wall {
   /** The edit window, opened by the menu's `edit` (see editwindow.ts). */
   private editWin!: EditWindow;
 
-  /** The panel `code` in the settings popover opens (codepanel.ts). */
+  /** The panel the dock's templates item opens (codepanel.ts). */
   private codePanel!: CodePanel;
 
   /** Close the cell menu; true when there was one to close. */
@@ -1214,7 +1225,6 @@ export class Wall {
       },
       flyTo: (gridId) => this.flyToGrid(gridId),
     }, {
-      setMode: (mode) => this.setMode(mode),
       openCode: () => this.codePanel.show(),
     });
     document.body.append(this.dock.el);
@@ -1233,8 +1243,8 @@ export class Wall {
         return null;
       },
     });
-    // The panel `code` in the settings popover opens (codepanel.ts). It
-    // is built once too. Its shaders are for my wall, whichever wall is
+    // The panel the dock's templates item opens (codepanel.ts). It is
+    // built once too. Its shaders are for my wall, whichever wall is
     // shown when it opens.
     this.codePanel = codePanel({
       cards: () => this.privateCards,

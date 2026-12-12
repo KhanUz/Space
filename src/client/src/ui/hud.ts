@@ -251,8 +251,8 @@ class AccountPop {
   }
 }
 
-/** What the settings popover needs the wall to do. */
-export interface SettingsActions {
+/* What the mode switch needs the wall to do. */
+export interface ModeActions {
   /** The mode the user picked: the wall applies and keeps it. */
   setMode(mode: 'edit' | 'view'): void;
   /** Show the code panel: shaders for a card or for the wall, and templates for cards. */
@@ -260,81 +260,50 @@ export interface SettingsActions {
 }
 
 /**
- * The settings popover: the wall's mode, and the way to its code. Edit
- * is the wall as it is — cards added, dragged, resized, code written.
- * View shows the same wall with nothing of that: pan and zoom, and a
- * menu whose only entry is view, over a card. No code, no change.
+ * The mode switch: a small control at the top left of the wall, beside
+ * the readout. Edit is the wall as it is — cards added, dragged,
+ * resized, code written. View shows the same wall with nothing of
+ * that: pan and zoom, and a menu whose only entry is view, over a
+ * card. No code, no change.
  */
-class SettingsPop {
-  readonly button: HTMLButtonElement;
-  readonly pop: HTMLElement;
-  private note: HTMLElement;
-  /** The way into the code panel; off in view mode, where nothing can be changed. */
-  readonly code: HTMLButtonElement;
+export class ModeSwitch {
+  readonly edit: HTMLButtonElement;
+  readonly view: HTMLButtonElement;
 
-  constructor(private actions: SettingsActions) {
-    this.button = document.createElement('button');
-    this.button.type = 'button';
-    this.button.className = 'dock__item dock__item--quiet';
-    this.button.textContent = 'settings';
-    this.button.title = 'how the wall answers: edit it, or just look at it';
-    this.button.id = 'dock-settings';
-
-    this.pop = document.createElement('div');
-    this.pop.className = 'dock-pop';
-    const body = document.createElement('div');
-    body.className = 'dock-pop__body';
-    const label = document.createElement('div');
-    label.className = 'dock-pop__field';
-    label.append('mode: ');
-    const tabs = document.createElement('div');
-    tabs.className = 'dock-tabs';
-    for (const name of ['edit', 'view'] as const) {
+  constructor(actions: ModeActions) {
+    const el = document.createElement('div');
+    el.className = 'mode-switch';
+    const make = (name: 'edit' | 'view') => {
       const tab = document.createElement('button');
       tab.type = 'button';
-      tab.className = 'dock-tabs__tab';
+      tab.className = 'mode-switch__mode';
       tab.textContent = name;
-      tab.dataset.pane = name;
-      tab.id = `settings-mode-${name}`;
-      tab.addEventListener('click', () => this.actions.setMode(name));
-      tabs.append(tab);
-    }
-    // The code panel opens from here, as a row under the mode: what it
-    // holds is named, since `code` alone says little.
-    const codeLabel = document.createElement('div');
-    codeLabel.className = 'dock-pop__field';
-    codeLabel.append('code: ');
-    this.code = document.createElement('button');
-    this.code.type = 'button';
-    this.code.id = 'settings-code';
-    this.code.className = 'dock-tabs__tab';
-    this.code.textContent = 'shaders and templates';
-    this.code.title = 'a shader for a card or for the whole wall, and templates for cards';
-    this.code.addEventListener('click', () => this.actions.openCode());
-    codeLabel.append(this.code);
-    this.note = document.createElement('p');
-    this.note.className = 'account__note';
-    body.append(label, tabs, codeLabel, this.note);
-    this.pop.append(body);
+      tab.title = name === 'edit'
+        ? 'the wall answers: add, drag, resize, write code'
+        : 'a poster: pan and zoom — nothing can be changed here';
+      tab.id = `hud-mode-${name}`;
+      tab.addEventListener('click', () => actions.setMode(name));
+      return tab;
+    };
+    this.edit = make('edit');
+    this.view = make('view');
+    el.append(this.edit, this.view);
+    this.el = el;
     this.sync('view');
   }
 
+  readonly el: HTMLElement;
+
   /**
-   * Light the mode the wall is in, say what it means, and let code be
-   * written only where it changes something. `here` says whether the
-   * wall shown can be edited at all: the public wall answers only to
-   * its admin, so everyone else is offered view alone.
+   * Light the mode the wall is in, and let edit be offered only where
+   * it changes something. `here` says whether the wall shown can be
+   * edited at all: the public wall answers only to its admin, so
+   * everyone else is offered view alone.
    */
   sync(mode: 'edit' | 'view', here = true): void {
-    for (const tab of this.pop.querySelectorAll<HTMLButtonElement>('.dock-tabs__tab[data-pane]')) {
-      const editable = tab.dataset.pane !== 'edit' || here;
-      tab.hidden = !editable;
-      tab.classList.toggle('is-here', tab.dataset.pane === mode);
-    }
-    this.code.disabled = mode === 'view';
-    this.note.textContent = mode === 'edit'
-      ? 'the wall answers: add, drag, resize, write code'
-      : 'a poster: pan and zoom — nothing can be changed here';
+    this.edit.hidden = !here;
+    this.edit.classList.toggle('is-here', mode === 'edit' && here);
+    this.view.classList.toggle('is-here', mode === 'view');
   }
 }
 
@@ -345,7 +314,8 @@ export class Dock {
   readonly account: AccountPop;
   readonly invitePop: InvitePop;
   private admin: AdminPop;
-  readonly settings: SettingsPop;
+  /** The templates item: the code panel, straight from the dock. */
+  readonly templates: HTMLButtonElement;
 
   constructor(
     /** The two space buttons; the wall binds them, the dock lights them. */
@@ -357,8 +327,8 @@ export class Dock {
     adminActions?: AdminActions,
     /** Groups: create, join by code, fly to the grid. */
     inviteActions?: InviteActions,
-    /** The mode the wall answers in: edit, or a read-only view. */
-    settingsActions?: SettingsActions,
+    /** The code panel: shaders for a card or for the wall, and templates for cards. */
+    codeActions?: Pick<ModeActions, 'openCode'>,
   ) {
     this.el = document.createElement('div');
     this.el.id = 'dock';
@@ -381,21 +351,27 @@ export class Dock {
       acceptInvite: async () => ({ error: 'the server is not reachable' }),
       flyTo: () => {},
     });
-    this.settings = new SettingsPop(settingsActions ?? { setMode: () => {}, openCode: () => {} });
-    // The code panel covers the page, so the popover does not stay open behind it.
-    this.settings.code.addEventListener('click', () => this.closeAll());
+    this.templates = document.createElement('button');
+    this.templates.type = 'button';
+    this.templates.className = 'dock__item dock__item--quiet';
+    this.templates.id = 'dock-templates';
+    this.templates.textContent = 'templates';
+    this.templates.title = 'code a card starts from, and the shaders — the code panel opens';
+    this.templates.addEventListener('click', () => (codeActions ?? { openCode: () => {} }).openCode());
+    // The code panel covers the page, so no popover stays open behind it.
+    this.templates.addEventListener('click', () => this.closeAll());
     const help = document.createElement('button');
     help.type = 'button';
     help.className = 'dock__item dock__item--quiet';
     help.textContent = 'help';
     help.title = 'what the gestures are — H';
 
-    this.el.append(this.status, seg, this.account.button, this.invitePop.button, this.settings.button, this.admin.button, help);
+    this.el.append(this.status, seg, this.account.button, this.invitePop.button, this.templates, this.admin.button, help);
     // The popovers live in the document, above the dock (see hud.css).
-    document.body.append(this.account.pop, this.admin.pop, this.invitePop.pop, this.settings.pop);
+    document.body.append(this.account.pop, this.admin.pop, this.invitePop.pop);
 
     // One popover open at a time; a second press closes it again.
-    for (const pop of [this.account, this.admin, this.invitePop, this.settings]) {
+    for (const pop of [this.account, this.admin, this.invitePop]) {
       pop.button.addEventListener('click', () => {
         const was = pop.pop.classList.contains('is-open');
         this.closeAll();
@@ -414,7 +390,6 @@ export class Dock {
       if (this.account.pop.contains(e.target as Node)) return;
       if (this.admin.pop.contains(e.target as Node)) return;
       if (this.invitePop.pop.contains(e.target as Node)) return;
-      if (this.settings.pop.contains(e.target as Node)) return;
       this.closeAll();
     });
 
@@ -463,7 +438,6 @@ export class Dock {
     this.account.pop.classList.remove('is-open');
     this.admin.pop.classList.remove('is-open');
     this.invitePop.pop.classList.remove('is-open');
-    this.settings.pop.classList.remove('is-open');
   }
 
   /** The account popover mirrors the session: name when signed in. */

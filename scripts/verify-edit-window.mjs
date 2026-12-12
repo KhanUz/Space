@@ -55,7 +55,7 @@ await wait(800);
 await evaluate(`document.getElementById('hud-private').click(); true`);
 await wait(900);
 // The suites edit: the wall opens in view now, so bring the tools back.
-await evaluate(`document.getElementById('dock-settings').click(); document.getElementById('settings-mode-edit').click(); true`);
+await evaluate(`document.getElementById('hud-mode-edit').click(); true`);
 await wait(300);
 await frames(10);
 
@@ -540,7 +540,7 @@ await wait(800);
 await evaluate(`document.getElementById('hud-private').click(); true`);
 await wait(900);
 // The suites edit: the wall opens in view now, so bring the tools back.
-await evaluate(`document.getElementById('dock-settings').click(); document.getElementById('settings-mode-edit').click(); true`);
+await evaluate(`document.getElementById('hud-mode-edit').click(); true`);
 await wait(300);
 cards = await stored();
 check('the cards the window made survive a reload',
@@ -565,7 +565,7 @@ check('the cards the window edited survive a reload',
 // so the wall is the eight demo cards.
 const dockItems = await evaluate(`[...document.querySelectorAll('#dock > button')].filter((b) => !b.hidden).map((b) => b.textContent)`);
 check('the dock has no add or code item: cards and shaders are changed in the window',
-  !dockItems.includes('add') && !dockItems.includes('code') && dockItems.includes('settings') && dockItems.includes('help'), JSON.stringify(dockItems));
+  !dockItems.includes('add') && !dockItems.includes('code') && dockItems.includes('templates') && dockItems.includes('help'), JSON.stringify(dockItems));
 await evaluate(`localStorage.removeItem('todaywall.layout.private');
   localStorage.setItem('todaywall.layout.private', JSON.stringify([
     { id: 'p-weather', kind: 'widget', label: 'weather', cx: -2, cy: -1, wCells: 1, hCells: 1,
@@ -599,7 +599,7 @@ check('the tab shows the page for the whole wall, and the row with the action fo
     await evaluate(`document.activeElement?.dataset.page`) === 'wall',
   JSON.stringify(pg));
 check('the shaders that come with the app for the wall are listed by name, each saying what it does',
-  JSON.stringify(wallChips.map((c) => c[0])) === JSON.stringify(['rain', 'aurora', 'snowfall', 'vignette', 'scanlines']) &&
+  JSON.stringify(wallChips.map((c) => c[0])) === JSON.stringify(['rain', 'aurora', 'snowfall', 'vignette', 'scanlines', 'frosted glass', 'dusk']) &&
     wallChips.every((c) => c[1] === c[0] && c[2] !== ''),
   JSON.stringify(wallChips));
 const bare = await evaluate(`(() => ({ hint: document.getElementById('edit-hint').textContent, clearOff: document.getElementById('edit-wall-clear').disabled }))()`);
@@ -671,7 +671,7 @@ check('the templates, the shaders for a card and the code area carry their own h
   JSON.stringify(parts) === JSON.stringify(['templates', 'built-in shaders', 'your own']),
   JSON.stringify(parts));
 check('the shaders that come with the app for a card are listed by name',
-  JSON.stringify(cardChips.map((c) => c[0])) === JSON.stringify(['wave', 'rain on glass', 'snow', 'old paper', 'night light', 'chromatic echo']) &&
+  JSON.stringify(cardChips.map((c) => c[0])) === JSON.stringify(['wave', 'rain on glass', 'snow', 'old paper', 'night light', 'chromatic echo', 'aquarium', 'heat shimmer', 'spotlight']) &&
     cardChips.every((c) => c[1] === c[0] && c[2] !== ''),
   JSON.stringify(cardChips));
 const clickShader = async (name) => clickAt(`#edit-presets .edit-shader[data-name=${JSON.stringify(name)}]`);

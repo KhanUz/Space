@@ -41,7 +41,7 @@ await wait(800);
 await evaluate(`document.getElementById('hud-private').click(); true`);
 await wait(900);
 // The suites edit: the wall opens in view now, so bring the tools back.
-await evaluate(`document.getElementById('dock-settings').click(); document.getElementById('settings-mode-edit').click(); true`);
+await evaluate(`document.getElementById('hud-mode-edit').click(); true`);
 await wait(300);
 await frames(10);
 
@@ -93,10 +93,8 @@ const target = async () => {
   await click(p, 'right');
   check('edit mode: a right click on a card opens the cell menu with edit and delete',
     JSON.stringify(await menu()) === JSON.stringify(['edit', 'delete']), JSON.stringify(await menu()));
-  // Switch to view mode in settings.
-  await evaluate(`document.getElementById('dock-settings').click(); true`);
-  await wait(200);
-  await evaluate(`document.getElementById('settings-mode-view').click(); true`);
+  // Switch to view mode on the top-left switch.
+  await evaluate(`document.getElementById('hud-mode-view').click(); true`);
   await wait(300);
   const pill = await evaluate(`document.getElementById('hud').textContent`);
   check('view mode lights on the pill', pill.includes('view'), pill);
@@ -118,14 +116,10 @@ const target = async () => {
     afterClick.opened === '' && afterClick.menu === null, JSON.stringify(afterClick));
   check('view mode: a double click on a card opens no reading tab either',
     afterDouble.opened === '' && afterDouble.menu === null, JSON.stringify(afterDouble));
-  // The popover is in the page body, not in the dock: it is the one
-  // holding the mode switch.
-  const note = await evaluate(`(() => {
-    const pop = document.getElementById('settings-mode-view').closest('.dock-pop');
-    return pop.querySelector('.account__note').textContent;
-  })()`);
-  check('settings says a poster only pans and zooms',
-    !note.includes('choose view') && !note.includes('double-click'), note.slice(0, 160));
+  // The switch's title carries what view mode means.
+  const title = await evaluate(`document.getElementById('hud-mode-view').title`);
+  check('the view pill says a poster only pans and zooms',
+    !title.includes('choose view') && !title.includes('double-click') && title.includes('pan'), title);
 }
 
 // 3. No menu on a poster: a right click on a card opens nothing of the
@@ -177,13 +171,12 @@ const target = async () => {
   const dockItems = await evaluate(`[...document.querySelectorAll('#dock > button')].filter((b) => !b.hidden).map((b) => b.textContent)`);
   check('after a reload: a click still opens nothing, no menu opens, and no key opens a popover',
     noTab && stillNone && noCode, JSON.stringify({ noTab, stillNone, noCode }));
-  check('the dock has no add or code item, in view mode too',
-    !dockItems.includes('add') && !dockItems.includes('code') && dockItems.includes('settings'), JSON.stringify(dockItems));
+  check('the dock has no add, code or settings item, in view mode too',
+    !dockItems.includes('add') && !dockItems.includes('code') && !dockItems.includes('settings')
+      && dockItems.includes('templates'), JSON.stringify(dockItems));
 
-  // 5. Edit comes back from settings.
-  await evaluate(`document.getElementById('dock-settings').click(); true`);
-  await wait(200);
-  await evaluate(`document.getElementById('settings-mode-edit').click(); true`);
+  // 5. Edit comes back from the top-left switch.
+  await evaluate(`document.getElementById('hud-mode-edit').click(); true`);
   await wait(300);
   const back = await evaluate(`localStorage.getItem('todaywall.mode:guest')`);
   check('edit mode is the choice again', back === 'edit', back);

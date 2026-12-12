@@ -34,7 +34,7 @@ check('no test hook in a build', await evaluate('typeof window.__todaywall') ===
 // edit window, which the cell menu opens.
 check('the dock is built', await evaluate(`!!document.getElementById('dock') && !!document.querySelector('#dock .dock-seg')`));
 const dockItems = await evaluate(`[...document.querySelectorAll('#dock > button')].filter((b) => !b.hidden).map((b) => b.textContent).join(' ')`);
-check('the dock has no add or code item', !/\b(add|code)\b/.test(dockItems) && /settings/.test(dockItems), dockItems);
+check('the dock has no add or code item', !/\b(add|code)\b/.test(dockItems) && /templates/.test(dockItems), dockItems);
 check('five cards on the public wall', await evaluate(`document.querySelectorAll('#wall .card').length`) === 5, String(await evaluate(`document.querySelectorAll('#wall .card').length`)));
 check('the welcome overlay shows on first run', await evaluate(`!!document.getElementById('welcome')`));
 await shot('welcome');
@@ -75,7 +75,7 @@ const openEditOn = async (cx, cy) => {
 await evaluate(`document.getElementById('hud-private').click(); true`);
 await frames(20);
 // The wall opens in view now: bring the tools back before editing.
-await evaluate(`document.getElementById('dock-settings').click(); document.getElementById('settings-mode-edit').click(); true`);
+await evaluate(`document.getElementById('hud-mode-edit').click(); true`);
 await wait(300);
 check('my wall shows the eight demo cards', await evaluate(`document.querySelectorAll('#wall .card').length`) === 8, String(await evaluate(`document.querySelectorAll('#wall .card').length`)));
 await openEditOn(-4, 3);
@@ -117,7 +117,7 @@ check('after a reload the overlay stays gone', await evaluate(`!document.getElem
 await evaluate(`document.getElementById('hud-private').click(); true`);
 await frames(20);
 // The wall opens in view now: bring the tools back before editing.
-await evaluate(`document.getElementById('dock-settings').click(); document.getElementById('settings-mode-edit').click(); true`);
+await evaluate(`document.getElementById('hud-mode-edit').click(); true`);
 await wait(300);
 check('after a reload the added card is still there', await evaluate(`document.querySelectorAll('#wall .card').length`) === 9, String(await evaluate(`document.querySelectorAll('#wall .card').length`)));
 await shot('after-reload');

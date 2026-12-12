@@ -143,6 +143,25 @@ export class Wall {
   private privateCards: LayoutCard[];
   /** The public wall: the server's cards when it is reachable, demo layout otherwise. */
   private publicCards: LayoutCard[] = publicLayout();
+
+  /**
+   * The cards of the wall being shown. Editing reads and writes this,
+   * so the same gestures work on either wall — the public one answers
+   * to its admin alone (the server refuses anyone else's writes).
+   */
+  private get hereCards(): LayoutCard[] {
+    return this.spaces.current === 'private' ? this.privateCards : this.publicCards;
+  }
+
+  private set hereCards(cards: LayoutCard[]) {
+    if (this.spaces.current === 'private') this.privateCards = cards;
+    else this.publicCards = cards;
+  }
+
+  /** Who the wall shown answers to: the admin may edit the public wall. */
+  private get mayEditHere(): boolean {
+    return this.spaces.current === 'private' || this.server.state.user?.isAdmin === true;
+  }
   private hover: string | null = null;
   /**
    * The pointer and the last click, in the screen uv of the canvas
@@ -311,6 +330,9 @@ export class Wall {
     const user = this.server.state.user;
     this.dock.showAccount(user?.displayName ?? null);
     this.dock.showAdmin(user?.isAdmin === true);
+    // The dock's mode toggle follows too: signing in as the admin
+    // unlocks edit on the public wall; signing out greys it again.
+    this.litDock();
     // A signed-out user cannot stay on the private wall: the session
     // ended (a logout or it lapsed), so the wall goes back to public.
     if (user === null && this.spaces.current === 'private') {
@@ -683,9 +705,12 @@ export class Wall {
     // What edit means follows the wall shown: the public wall answers
     // to its admin alone, so anyone else reading it after editing
     // their own wall is put back to view. The wish itself is kept.
-    if (this.mode === 'edit' && this.spaces.current === 'public' && this.server.state.user?.isAdmin !== true) {
+    if (this.mode === 'edit' && !this.mayEditHere) {
       this.mode = 'view';
     }
+    // The admin who asked for edit here gets it (their saved wish says
+    // so through syncAccount when the session returns; on a switch the
+    // door is already open, so nothing to do beyond the switch above).
     const wallShader = loadWallShader(this.spaces.current);
     this.setWallShader(wallShader, false);
     this.litDock();
@@ -694,10 +719,9 @@ export class Wall {
   /** The dock mirrors the space shown, and the mode it answers in. */
   private litDock(): void {
     this.dock.litSpace(this.spaces.current);
-    // The public wall answers to its admin alone: everyone else is a
-    // viewer there, so the switch does not offer edit.
-    const here = this.spaces.current === 'private' || this.server.state.user?.isAdmin === true;
-    this.modeSwitch.sync(this.mode, here);
+    // The wall shown answers where its editor is: the private wall to
+    // its owner, the public wall to the platform admin.
+    this.modeSwitch.sync(this.mode, this.mayEditHere);
     // The stage class carries the mode to the CSS: no grab cursors or
     // drawn affordances on a wall that cannot be changed.
     this.stage.classList.toggle('is-viewing', this.mode === 'view');
@@ -806,7 +830,7 @@ export class Wall {
     // wider than a third of the card: a small card keeps a middle.
     const strip = window.matchMedia('(pointer: coarse)').matches ? 16 : 6;
     const handleAt = (p: { x: number; y: number }): { card: LayoutCard; edges: CardEdges } | null => {
-      if (this.spaces.current !== 'private' || this.mode === 'view') return null;
+      if (!this.mayEditHere || this.mode === 'view') return null;
       const { zoom } = this.cam;
       for (const { card } of this.blocks) {
         const at = this.cam.worldToScreen(card.cx * CELL_W, card.cy * CELL_H);
@@ -855,12 +879,12 @@ export class Wall {
       if (this.dragging) {
         const c = cellOf(e);
         const next = moveCard(
-          this.privateCards, this.dragging.id,
+          this.hereCards, this.dragging.id,
           c.x - this.dragging.offCx, c.y - this.dragging.offCy,
         );
-        if (next !== this.privateCards) {
-          this.privateCards = next;
-          savePrivateLayout(next);
+        if (next !== this.hereCards) {
+          this.hereCards = next;
+          if (this.spaces.current === 'private') savePrivateLayout(next);
           this.rebuildIndex();
         }
         return;
@@ -870,10 +894,10 @@ export class Wall {
         // others stay. The card is laid out and drawn again at every
         // size on the way, and the outline around it follows.
         const { id, edges } = this.resizing;
-        const next = stretchCard(this.privateCards, id, edges, cellOf(e));
-        if (next !== this.privateCards) {
-          this.privateCards = next;
-          savePrivateLayout(next);
+        const next = stretchCard(this.hereCards, id, edges, cellOf(e));
+        if (next !== this.hereCards) {
+          this.hereCards = next;
+          if (this.spaces.current === 'private') savePrivateLayout(next);
           this.rebuildIndex();
           const card = next.find((c) => c.id === id)!;
           this.setSelection({ x: card.cx, y: card.cy, w: card.wCells, h: card.hCells });
@@ -889,7 +913,7 @@ export class Wall {
       stage.style.cursor = grip
         ? cursorFor(grip.edges)
         : block
-          ? (this.spaces.current === 'private' ? 'grab' : 'pointer')
+          ? 'grab'
           : 'default';
     });
 
@@ -924,7 +948,8 @@ export class Wall {
       this.clickAt = performance.now();
       // The camera pans with the left button, so a press on a control
       // inside a card is left to the control. A middle-drag selects.
-      if (this.spaces.current !== 'private' || this.mode === 'view') { downCardId = null; return; }
+      // A wall this viewer cannot edit is a poster: nothing is taken.
+      if (!this.mayEditHere || this.mode === 'view') { downCardId = null; return; }
       if (e.button === 1) {
         e.preventDefault();
         downCardId = null;
@@ -985,6 +1010,12 @@ export class Wall {
 
     const endDrag = (e: PointerEvent) => {
       if (!this.dragging) return;
+      // A card that came from the server carries its new cell there
+      // when the drag ends, so every viewer sees it move.
+      if (this.spaces.current !== 'private') {
+        const card = this.hereCards.find((c) => c.id === this.dragging!.id);
+        if (card?.remote) void this.server.patchCard(card.id, { cx: card.cx, cy: card.cy });
+      }
       this.dragging = null;
       this.cam.locked = false;
       letGo(e.pointerId);
@@ -1036,9 +1067,9 @@ export class Wall {
       downAt = null;
       downCardId = null;
       if (moved || button !== 0) return;
-      if (this.spaces.current !== 'private' || this.mode === 'view') return;
+      if (!this.mayEditHere || this.mode === 'view') return;
       if (cardId) {
-        const card = this.privateCards.find((c) => c.id === cardId) ?? null;
+        const card = this.hereCards.find((c) => c.id === cardId) ?? null;
         if (card) {
           // The same handover the menu's edit takes: the card is edited
           // where it lies, with the wall's shader for the whole-wall page.
@@ -1055,19 +1086,18 @@ export class Wall {
     // A right click opens the menu at the pointer, and the browser's
     // own menu is kept out of the canvas. A right click on a
     // control inside a card keeps the native menu (a link is still a
-    // link), and one on the menu itself changes nothing. On the public
-    // wall the native menu stays: copying text is reading, and that is
-    // all it offers. A wall in view mode is a poster, and its menu
-    // offers the one thing a poster can do, `view`, over a card; a right
-    // click on an empty cell keeps the native menu there.
+    // link), and one on the menu itself changes nothing. A wall in view
+    // mode is a poster, and its menu offers the one thing a poster can
+    // do, `view`, over a card; a right click on an empty cell keeps the
+    // native menu there.
     stage.addEventListener('contextmenu', (e) => {
       if (this.menu && this.menu.contains(e.target as Node)) {
         e.preventDefault();
         return;
       }
-      if (isControl(e.target) || this.spaces.current !== 'private') return;
-      // A poster changes nothing, and without the view action its menu
-      // would be empty: the native menu stays there.
+      if (isControl(e.target)) return;
+      // A poster (view mode) changes nothing, and without the view action
+      // its menu would be empty: the native menu stays there.
       if (this.mode === 'view') return;
       const c = cellOf(e);
       const { rect, block } = menuTarget(c);
@@ -1104,9 +1134,14 @@ export class Wall {
 
   /** The drag along an edge or corner is over: the card keeps its new size. */
   private endResize(): void {
-    const card = this.resizing && this.privateCards.find((c) => c.id === this.resizing!.id);
+    const card = this.resizing && this.hereCards.find((c) => c.id === this.resizing!.id);
     this.resizing = null;
     this.cam.locked = false;
+    // A card that came from the server carries its new size there when
+    // the drag ends; the shape it took last is what is sent.
+    if (card?.remote) {
+      void this.server.patchCard(card.id, { wCells: card.wCells, hCells: card.hCells });
+    }
     // The outline was the drag's, so the resized card now stands on its
     // own, and its cells are not left as a target for putting HTML.
     this.setSelection(null);
@@ -1207,14 +1242,16 @@ export class Wall {
    * Cards that came from the server are deleted there instead of only
    * locally, so every viewer loses them together. */
   private deleteArea(rect: CellRect): void {
-    const gone = this.privateCards.filter((c) => touchesCard(rect, c));
+    const gone = this.hereCards.filter((c) => touchesCard(rect, c));
     if (gone.length === 0) return;
-    const kept = this.privateCards.filter((c) => !touchesCard(rect, c));
-    this.privateCards = kept;
+    const kept = this.hereCards.filter((c) => !touchesCard(rect, c));
+    this.hereCards = kept;
     for (const card of gone) {
       if (card.remote) void this.server.deleteCard(card.id);
     }
-    savePrivateLayout(this.privateCards.filter((c) => !c.remote || kept.includes(c)));
+    if (this.spaces.current === 'private') {
+      savePrivateLayout(this.privateCards.filter((c) => !c.remote || kept.includes(c)));
+    }
     this.rebuildIndex();
     // The area was cleared, so the selection goes with it.
     this.setSelection(null);
@@ -1319,7 +1356,7 @@ export class Wall {
     // built once too. Its shaders are for my wall, whichever wall is
     // shown when it opens.
     this.codePanel = codePanel({
-      cards: () => this.privateCards,
+      cards: () => this.hereCards,
       selection: () => this.selection,
       wallShader: () => loadWallShader('private') ?? '',
       cardShader: (cardId, code) => this.setCardShader(cardId, code),
@@ -1412,15 +1449,15 @@ export class Wall {
   }
 
   /**
-   * Put code the user wrote into a rectangle of my wall as one card,
-   * and give the wall its place back. `html` is already limited to the
-   * allowlist (see sanitize.ts). `shaders` replaces those of the
+   * Put code the user wrote into a rectangle of the wall shown as one
+   * card, and give the wall its place back. `html` is already limited
+   * to the allowlist (see sanitize.ts). `shaders` replaces those of the
    * card, or takes them off when it is empty; left out, they stay as
    * they are. Signed in, the card also lands on the server, so other
    * group members see it; the local copy stays as the offline fallback.
    */
   private putHtmlIn(rect: CellRect, html: string, css?: string, shaders?: string): LayoutCard | null {
-    let placed = placeHtml(this.privateCards, rect, html);
+    let placed = placeHtml(this.hereCards, rect, html);
     // The card that fills the rectangle now: the one placeHtml made, or
     // the one it refilled because the rectangle lies inside it.
     const card = placed.find((c) => touchesCard(rect, c)) ?? null;
@@ -1431,12 +1468,23 @@ export class Wall {
         shaders: shaders !== undefined ? shaders || undefined : c.shaders,
       } : c));
     }
-    savePrivateLayout(placed);
-    this.privateCards = placed;
-    if (this.server.state.user && card && html.trim() !== '') {
+    this.hereCards = placed;
+    if (this.spaces.current === 'private') savePrivateLayout(placed);
+    if (this.server.state.user && card && html.trim() !== '' && this.spaces.current !== 'private') {
       void this.server.createCard({
         cx: card.cx, cy: card.cy, wCells: card.wCells, hCells: card.hCells,
         kind: 'note', payload: objectToStrings(card.data ?? {}), html,
+      }).then((created) => {
+        // The server has the card, with its own id: stand it where the
+        // temporary one was, so later edits and drags reach it there.
+        if (!created) return;
+        const cards = this.publicCards.filter(
+          (c) => c.id !== card.id && !(c.cx === created.cx && c.cy === created.cy &&
+            c.wCells === created.wCells && c.hCells === created.hCells && c.html),
+        );
+        cards.push(cardRecordToLayout(created));
+        this.publicCards = cards;
+        this.rebuildIndex();
       });
     }
     this.rebuildIndex();
@@ -1475,8 +1523,8 @@ export class Wall {
    * on the wall.
    */
   private addCodedCard(rect: CellRect, html: string, css: string, shaders: string): EditWindowProblem | null {
-    if (this.spaces.current !== 'private' || this.mode === 'view') {
-      return { box: 'html', message: 'switch to your wall first: nothing can be added here' };
+    if (!this.mayEditHere || this.mode === 'view') {
+      return { box: 'html', message: 'this wall answers to its admin alone: nothing can be added here' };
     }
     // A shader only changes how a card is drawn, so a new card needs
     // something of its own to show.
@@ -1501,11 +1549,11 @@ export class Wall {
    * is added. What comes back is as for adding.
    */
   private editCodedCard(card: LayoutCard, html: string, css: string, shaders: string): EditWindowProblem | null {
-    if (this.spaces.current !== 'private' || this.mode === 'view') {
-      return { box: 'html', message: 'switch to your wall first: nothing can be changed here' };
+    if (!this.mayEditHere || this.mode === 'view') {
+      return { box: 'html', message: 'this wall answers to its admin alone: nothing can be changed here' };
     }
     // The card as it is on the wall now, found by its id.
-    const now = this.privateCards.find((c) => c.id === card.id);
+    const now = this.hereCards.find((c) => c.id === card.id);
     if (!now) return { box: 'html', message: 'that card is no longer on the wall' };
     // A card that shows code of the user's own is what that code says,
     // so it cannot be left without any; a built-in card can.
@@ -1517,8 +1565,11 @@ export class Wall {
     }
     const checked = this.checkedCode(html, shaders, 'saved');
     if (typeof checked !== 'string') return checked;
-    this.privateCards = setCardCode(this.privateCards, card.id, checked, css, shaders);
-    savePrivateLayout(this.privateCards);
+    this.hereCards = setCardCode(this.hereCards, card.id, checked, css, shaders);
+    if (this.spaces.current === 'private') savePrivateLayout(this.privateCards);
+    else if (card.remote) {
+      void this.server.patchCard(card.id, { html: checked || null });
+    }
     this.rebuildIndex();
     this.toast(`card saved at (${now.cx}, ${now.cy})`);
     return null;
@@ -1532,16 +1583,16 @@ export class Wall {
    */
   private setCardShader(cardId: string, code: string): string | null {
     if (this.mode === 'view') return 'switch to edit mode first: nothing can be changed here';
-    const now = this.privateCards.find((c) => c.id === cardId);
+    const now = this.hereCards.find((c) => c.id === cardId);
     if (!now) return 'that card is no longer on the wall';
     if (code.trim() !== '') {
       const problem = this.shaderProblem(code);
       if (problem !== null) return `not saved, the shader does not compile:\n${problem}`;
     }
-    this.privateCards = this.privateCards.map(
+    this.hereCards = this.hereCards.map(
       (c) => (c.id === cardId ? { ...c, shaders: code.trim() || undefined } : c),
     );
-    savePrivateLayout(this.privateCards);
+    if (this.spaces.current === 'private') savePrivateLayout(this.privateCards);
     this.rebuildIndex();
     return null;
   }
@@ -1557,8 +1608,8 @@ export class Wall {
     if (this.mode === 'view') return 'switch to edit mode first: nothing can be added here';
     const html = sanitizeHtml(code);
     const selected = this.selection;
-    const empty = selected && !this.privateCards.some((c) => touchesCard(selected, c)) ? selected : null;
-    const rect = empty ?? freeSpot(this.privateCards, 2, 1) ?? freeSpot(this.privateCards, 1, 1);
+    const empty = selected && !this.hereCards.some((c) => touchesCard(selected, c)) ? selected : null;
+    const rect = empty ?? freeSpot(this.hereCards, 2, 1) ?? freeSpot(this.hereCards, 1, 1);
     if (!rect) return 'no room for the card was found: select empty cells with the middle button';
     const card = this.putHtmlIn(rect, html, css);
     if (!card) return 'the card was not added';

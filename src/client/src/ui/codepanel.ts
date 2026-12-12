@@ -58,8 +58,8 @@ export interface CodePanelActions {
 export interface CodePanel {
   /** The dialog element; its `open` says whether the panel is showing. */
   readonly el: HTMLDialogElement;
-  /** Show the panel, on the page it was left on. */
-  show(): void;
+  /** Show the panel, on the page it was left on, or on the page named. */
+  show(page?: Page): void;
 }
 
 /** The three pages of the panel. */
@@ -538,7 +538,8 @@ export function codePanel(actions: CodePanelActions): CodePanel {
 
   return {
     el,
-    show() {
+    show(to?: Page) {
+      if (to) page = to;
       listCards();
       wallNow = actions.wallShader();
       wallBox.set(wallNow);

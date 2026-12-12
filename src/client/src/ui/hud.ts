@@ -258,6 +258,8 @@ export interface ModeActions {
   setMode(mode: 'edit' | 'view'): void;
   /** Show the code panel: shaders for a card or for the wall, and templates for cards. */
   openCode(): void;
+  /** Show the code panel straight on the whole-wall shader page. */
+  openVisual(): void;
 }
 
 /**
@@ -310,6 +312,8 @@ export class Dock {
   private admin: AdminPop;
   /** The templates item: the code panel, straight from the dock. */
   readonly templates: HTMLButtonElement;
+  /** The visual item: the whole-wall shader page of the code panel. */
+  readonly visual: HTMLButtonElement;
 
   constructor(
     /** The two space buttons; the wall binds them, the dock lights them. */
@@ -323,6 +327,8 @@ export class Dock {
     inviteActions?: InviteActions,
     /** The code panel: shaders for a card or for the wall, and templates for cards. */
     codeActions?: Pick<ModeActions, 'openCode'>,
+    /** The code panel opened straight on a page: visual takes the wall's shader page. */
+    visualActions?: Pick<ModeActions, 'openVisual'>,
     /** The mode toggle pill: the wall's edit/view flip. */
     modeToggle?: HTMLButtonElement,
   ) {
@@ -352,17 +358,26 @@ export class Dock {
     this.templates.className = 'dock__item dock__item--quiet';
     this.templates.id = 'dock-templates';
     this.templates.textContent = 'templates';
-    this.templates.title = 'code a card starts from, and the shaders — the code panel opens';
+    this.templates.title = 'code a card starts from — the code panel opens on its templates page';
     this.templates.addEventListener('click', () => (codeActions ?? { openCode: () => {} }).openCode());
     // The code panel covers the page, so no popover stays open behind it.
     this.templates.addEventListener('click', () => this.closeAll());
+    // The visual item: the wall's shader, straight to that page.
+    this.visual = document.createElement('button');
+    this.visual.type = 'button';
+    this.visual.className = 'dock__item dock__item--quiet';
+    this.visual.id = 'dock-visual';
+    this.visual.textContent = 'visual';
+    this.visual.title = 'the shader over my wall: pick one that comes with the app, or write your own';
+    this.visual.addEventListener('click', () => (visualActions ?? { openVisual: () => {} }).openVisual());
+    this.visual.addEventListener('click', () => this.closeAll());
     const help = document.createElement('button');
     help.type = 'button';
     help.className = 'dock__item dock__item--quiet';
     help.textContent = 'help';
     help.title = 'what the gestures are — H';
 
-    this.el.append(this.status, seg, modeToggle ?? document.createElement('button'), this.account.button, this.invitePop.button, this.templates, this.admin.button, help);
+    this.el.append(this.status, seg, modeToggle ?? document.createElement('button'), this.account.button, this.invitePop.button, this.templates, this.visual, this.admin.button, help);
     // The popovers live in the document, above the dock (see hud.css).
     document.body.append(this.account.pop, this.admin.pop, this.invitePop.pop);
 

@@ -1243,7 +1243,9 @@ export class Wall {
       },
       flyTo: (gridId) => this.flyToGrid(gridId),
     }, {
-      openCode: () => this.codePanel.show(),
+      openCode: () => this.codePanel.show('templates'),
+    }, {
+      openVisual: () => this.codePanel.show('wall'),
     }, this.modeSwitch.el);
     document.body.append(this.dock.el);
     // The window the menu's "edit" opens (editwindow.ts). It is built

@@ -80,16 +80,24 @@ const target = async () => {
   return t === 'no selection' ? 'nothing selected' : t;
 };
 
-// 1. Edit mode: a left click selects nothing and opens no menu — the
-// middle button is the one that selects — and asks for no reading tab;
-// a right click opens the cell menu with everything on a card.
+// 1. Edit mode: a left click on a card opens the edit panel, on an
+// empty cell it selects nothing and opens no menu — the middle button
+// is the one that selects — and no reading tab is asked for; a right
+// click opens the cell menu with everything on a card.
 {
   const p = await centre(-3, -2);
   await watchTabs();
   await click(p);
-  check('edit mode: a left click selects nothing, opens no menu and no reading tab',
-    (await target()) === 'nothing selected' && (await menu()) === null && (await opened()) === '',
-    `${await target()} · tab ${await opened()}`);
+  check('edit mode: a left click on a card opens the edit panel', await evaluate(`!!document.querySelector('dialog[open]')`), JSON.stringify({ opened: await opened() }));
+  // The panel answers Escape itself: away again, then the same click
+  // would have been a drag had it moved — drag still drags.
+  await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+  await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+  await wait(250);
+  check('edit mode: the edit panel closed with Escape', await evaluate(`!document.querySelector('dialog[open]')`));
+  check('edit mode: no reading tab and no menu on the click',
+    (await menu()) === null && (await opened()) === '',
+    `menu ${JSON.stringify(await menu())} · tab ${await opened()}`);
   await click(p, 'right');
   check('edit mode: a right click on a card opens the cell menu with edit and delete',
     JSON.stringify(await menu()) === JSON.stringify(['edit', 'delete']), JSON.stringify(await menu()));

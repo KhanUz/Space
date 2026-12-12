@@ -863,13 +863,19 @@ export class Wall {
       try { stage.releasePointerCapture(id); } catch { /* not captured */ }
     };
 
+    // A left press on a card is a drag in the making; if it ends without
+    // having moved, it was a click, and the edit panel opens on the
+    // card. (`moved` is the same test the click handler below applies.)
+    let downCardId: string | null = null;
+
     stage.addEventListener('pointerdown', (e) => {
       downAt = { x: e.clientX, y: e.clientY, button: e.button };
       // The camera pans with the left button, so a press on a control
       // inside a card is left to the control. A middle-drag selects.
-      if (this.spaces.current !== 'private' || this.mode === 'view') return;
+      if (this.spaces.current !== 'private' || this.mode === 'view') { downCardId = null; return; }
       if (e.button === 1) {
         e.preventDefault();
+        downCardId = null;
         // The press selects then and there: the card under the pointer,
         // whole, or the one cell there if it is empty. A drag grows that
         // selection to follow the pointer.
@@ -883,11 +889,12 @@ export class Wall {
         hold(e.pointerId);
         return;
       }
-      if (e.button !== 0 || isControl(e.target)) return;
+      if (e.button !== 0 || isControl(e.target)) { downCardId = null; return; }
       const grip = handleAt(local(e));
       // An edge or corner resizes the card; anywhere else on it drags it.
       if (grip) {
         e.preventDefault();
+        downCardId = null;
         this.resizing = { id: grip.card.id, pointerId: e.pointerId, edges: grip.edges };
         // The outline and its size tag follow the card through the drag.
         this.setSelection({
@@ -900,8 +907,9 @@ export class Wall {
       }
       const c = cellOf(e);
       const block = blockAt(c);
-      if (!block) return;
+      if (!block) { downCardId = null; return; }
       const { card } = block;
+      downCardId = card.id;
       this.dragging = { id: card.id, offCx: c.x - card.cx, offCy: c.y - card.cy };
       this.cam.locked = true; // the card moves, not the camera
       hold(e.pointerId);
@@ -964,19 +972,31 @@ export class Wall {
       return { rect, block };
     };
 
-    // A left click that stayed in place selects nothing. It leaves no
-    // selection on the wall, and clears one made with the middle button,
-    // which is the button that picks cells. It opens no menu either,
-    // since the menu answers a right click — so a click on a cell or a
-    // card is not answered by one. In view mode a click is only a click:
-    // a card is opened for reading from the menu, in either mode, and
-    // never by clicking it.
+    // A left click that stayed in place is a click on the wall. On a
+    // card it opens the edit panel on that card; on an empty cell it
+    // clears any selection made with the middle button, which is the
+    // button that picks cells. A press that moved anywhere was a pan,
+    // a card drag or a selection, and answers nothing here.
     stage.addEventListener('click', (e) => {
       const moved = downAt && Math.hypot(e.clientX - downAt.x, e.clientY - downAt.y) > 4;
       const button = downAt?.button;
+      const cardId = downCardId;
       downAt = null;
+      downCardId = null;
       if (moved || button !== 0) return;
       if (this.spaces.current !== 'private' || this.mode === 'view') return;
+      if (cardId) {
+        const card = this.privateCards.find((c) => c.id === cardId) ?? null;
+        if (card) {
+          // The same handover the menu's edit takes: the card is edited
+          // where it lies, with the wall's shader for the whole-wall page.
+          this.editWin.show(
+            { card, rect: { x: card.cx, y: card.cy, w: card.wCells, h: card.hCells } },
+            this.wallShaderCode ?? '',
+          );
+          return;
+        }
+      }
       this.setSelection(null);
     });
 

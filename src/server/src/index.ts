@@ -19,10 +19,16 @@ import { Feeds } from './feeds.ts';
 // The repo's .env, loaded before anything reads process.env. Values the
 // environment already carries win (a test harness passes its own), so
 // `node --env-file` callers and run-all.mjs keep behaving as before.
+// Optional: a container runs with none, which is fine, everything in it
+// has a default.
 const envFile = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../.env');
-for (const line of readFileSync(envFile, 'utf8').split('\n')) {
-  const m = line.match(/^\s*([A-Z_]+)\s*=\s*(.*?)\s*$/);
-  if (m && process.env[m[1]] === undefined && m[2] !== '') process.env[m[1]] = m[2];
+try {
+  for (const line of readFileSync(envFile, 'utf8').split('\n')) {
+    const m = line.match(/^\s*([A-Z_]+)\s*=\s*(.*?)\s*$/);
+    if (m && process.env[m[1]] === undefined && m[2] !== '') process.env[m[1]] = m[2];
+  }
+} catch {
+  /* no .env: the environment is the whole config */
 }
 
 const dir = path.dirname(fileURLToPath(import.meta.url));

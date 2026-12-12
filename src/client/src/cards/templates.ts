@@ -165,6 +165,18 @@ export const BUILTIN_TEMPLATES: CardTemplate[] = [
       + '.cw-mail a { color: #ffffff; font-size: 14px; font-weight: 600; text-decoration-line: none; }',
   },
   {
+    id: 'b-link', name: 'link card', builtin: true,
+    code:
+      '<a class="cw-golink" href="https://www.bingyan.net">'
+      + '  <span class="cw-golink__t">Bingyan</span>'
+      + '  <span class="cw-golink__u">www.bingyan.net ↗</span>'
+      + '</a>',
+    css:
+      '.cw-golink { height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; row-gap: 3px; background-color: #1f6feb; text-decoration-line: none; }'
+      + '.cw-golink__t { font-size: 15px; font-weight: 700; color: #ffffff; }'
+      + '.cw-golink__u { font-size: 10px; color: #d0d7de; }',
+  },
+  {
     id: 'b-sticky', name: 'sticky note', builtin: true,
     code:
       '<div class="cw-sticky">'

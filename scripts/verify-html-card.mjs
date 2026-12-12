@@ -129,6 +129,82 @@ check('the card owns its own element selectors',
   /#cw-h p/.test(scoped.styleText) && scoped.styleText.includes('animation-name: cw-h--cw-blink'),
   scoped.styleText);
 
+// Links: a custom HTML card may carry mail links and web links. A mail
+// link stays as it is, a web link is kept but aimed at a new tab
+// (noopener), and anything else loses its href and becomes plain text.
+// The click itself is checked too: while the card is drawn, a click on
+// the anchor must reach it and not be stopped.
+await evaluate(`(() => {
+  const cards = JSON.parse(localStorage.getItem('todaywall.layout.private') ?? '[]');
+  const probe = cards.find((c) => c.id === 'h');
+  probe.html = [
+    '<div style="height: 100%; padding: 8px; font-size: 13px;">',
+    '  <p><a href="mailto:me@campus.edu">mail me</a></p>',
+    '  <p><a href="https://example.edu/catalog">a site</a></p>',
+    '  <p><a href="javascript:alert(1)">sneaky</a></p>',
+    '</div>',
+  ].join('');
+  localStorage.setItem('todaywall.layout.private', JSON.stringify(cards));
+  return true;
+})()`);
+await send('Page.navigate', { url: PAGE });
+await ready();
+await evaluate(`document.getElementById('hud-private').click(); true`);
+await wait(900);
+// The suites edit: the wall opens in view now, so bring the tools back.
+await evaluate(`document.getElementById('dock-settings').click(); document.getElementById('settings-mode-edit').click(); true`);
+await wait(300);
+await frames(10);
+
+const links = await evaluate(`(() => {
+  const card = document.querySelector('.card--custom');
+  const anchors = [...(card?.querySelectorAll('a') ?? [])];
+  const byText = (t) => anchors.find((a) => a.textContent.trim() === t);
+  const out = {};
+  for (const t of ['mail me', 'a site', 'sneaky']) {
+    const a = byText(t);
+    out[t] = a ? { href: a.getAttribute('href'), target: a.getAttribute('target'), rel: a.getAttribute('rel') } : null;
+  }
+  // Where the web link sits, and what a click there would land on.
+  const site = byText('a site');
+  if (site) {
+    const r = site.getBoundingClientRect();
+    out.point = { cx: (r.x + r.width / 2) | 0, cy: (r.y + r.height / 2) | 0 };
+    out.drawn = site.closest('.card')?.classList.contains('is-drawn') ?? null;
+  }
+  return out;
+})()`);
+check('a mail link keeps its href', links['mail me']?.href === 'mailto:me@campus.edu', JSON.stringify(links['mail me']));
+check('a web link keeps its href', links['a site']?.href === 'https://example.edu/catalog', JSON.stringify(links['a site']));
+check('a web link is aimed at a safe new tab',
+  links['a site']?.target === '_blank' && /noopener/.test(links['a site']?.rel ?? ''),
+  JSON.stringify(links['a site']));
+check('a javascript link becomes plain text', links.sneaky !== null && links.sneaky.href === null,
+  JSON.stringify(links.sneaky));
+
+if (links.point && links.drawn) {
+  const hit = await evaluate(`(() => {
+    const el = document.elementFromPoint(${links.point.cx}, ${links.point.cy});
+    return el ? el.tagName + (el.closest('.card') ? ':incard' : '') : 'nothing';
+  })()`);
+  check('a click on the web link lands on the anchor', hit === 'A:incard', hit);
+  await evaluate(`window.__clicked = [];
+    window.addEventListener('click', (e) => {
+      const a = e.target.closest && e.target.closest('a');
+      if (a) window.__clicked.push({ href: a.getAttribute('href'), prevented: e.defaultPrevented });
+    }, true);
+    true`);
+  await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: links.point.cx, y: links.point.cy });
+  await send('Input.dispatchMouseEvent', { type: 'mousePressed', x: links.point.cx, y: links.point.cy, button: 'left', clickCount: 1 });
+  await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: links.point.cx, y: links.point.cy, button: 'left', clickCount: 1 });
+  await wait(300);
+  const clicked = await evaluate(`JSON.stringify(window.__clicked)`);
+  check('the click reaches the web link and is not stopped',
+    clicked === JSON.stringify([{ href: 'https://example.edu/catalog', prevented: false }]), clicked);
+} else {
+  check('the web link is on a drawn card', false, JSON.stringify(links));
+}
+
 console.log(failed ? `${failed} failed` : 'all passed');
 console.log(logs.length ? logs.slice(0, 5).join('\n') : 'no page errors');
 stop();

@@ -8,8 +8,9 @@ import { JSDOM } from 'jsdom';
 
 const TAGS = ['h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'p', 'span', 'strong', 'em', 'ul', 'ol', 'li', 'img', 'div', 'a'];
 const ATTRIBUTES = ['class', 'style', 'src', 'alt', 'href', 'title'];
-const URLS = /^(?:mailto:|\/images\/)/i;
+const URLS = /^(?:mailto:|https?:|\/images\/)/i;
 const MAILTO = /^mailto:/i;
+const WEB = /^https?:/i;
 const CLASS_NAME = /^cw-[a-z0-9-]*$/i;
 
 const SIDES = ['top', 'right', 'bottom', 'left'];
@@ -60,7 +61,23 @@ export function sanitizeHtml(html: string): string {
   // allowlist here.
   const doc = new JSDOM(clean).window.document;
   for (const el of doc.body.querySelectorAll('*')) {
-    if (el.tagName === 'A' && !MAILTO.test(el.getAttribute('href') ?? '')) el.removeAttribute('href');
+    // Mail links stay as they are, so the reader's mail app opens. A web
+    // link is kept but aimed at a new tab, so following it cannot take
+    // the app's page away, and without a referrer or opener access:
+    // target and rel are not in ATTRIBUTES, so DOMPurify has dropped
+    // them and they are written back here.
+    if (el.tagName === 'A') {
+      const href = el.getAttribute('href') ?? '';
+      if (!MAILTO.test(href) && !WEB.test(href)) el.removeAttribute('href');
+      else if (WEB.test(href)) {
+        el.setAttribute('target', '_blank');
+        el.setAttribute('rel', 'noopener noreferrer');
+      }
+    }
+    // The widened URI check also let a web image source through:
+    // images stay on the app's own route, so the attribute is taken
+    // back out (the image then has no source and drops below).
+    if (el.tagName === 'IMG' && !/^\/images\//i.test(el.getAttribute('src') ?? '')) el.removeAttribute('src');
     if (el.tagName === 'IMG' && !el.getAttribute('src')) el.remove();
 
     const classes = (el.getAttribute('class') ?? '')

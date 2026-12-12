@@ -74,6 +74,15 @@ Existing cards are marked **built**. Everything else is proposed for the demo.
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | 33 | Custom HTML | `note` | HTML | 1×1 to 4×4 | any | HTML the user wrote, cleaned by the allowlist. Private and group walls only |
 
+## Custom: what the allowlist keeps
+
+For card 33, the sanitizer keeps `mailto:` links as they are (the reader's
+mail app opens) and `http:`/`https:` links opened in a new tab — the app
+writes `target="_blank" rel="noopener noreferrer"` on them, so following a
+link cannot navigate the wall away. Any other address (`javascript:`, data
+URLs) loses its `href` and becomes plain text. Images stay on the app's own
+`/images/` route.
+
 ## Demo order
 
 1. Public wall: news (1), event (2), comment (3), poll (31) while it expires.

@@ -18,9 +18,10 @@ import DOMPurify from 'dompurify';
 const TAGS = ['h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'p', 'span', 'strong', 'em', 'ul', 'ol', 'li', 'img', 'div', 'a'];
 const ATTRIBUTES = ['class', 'style', 'src', 'alt', 'href', 'title'];
 
-/** Addresses that are kept: the app's own image route. Links are limited to mail links below. */
-const URLS = /^(?:mailto:|\/images\/)/i;
+/** Addresses that are kept: the app's own image route, mail links, and web links (an <a> to one is made a new-tab link below, so following it cannot take the app's page away). */
+const URLS = /^(?:mailto:|https?:|\/images\/)/i;
 const MAILTO = /^mailto:/i;
+const WEB = /^https?:/i;
 
 /** Users name their own classes with this prefix; the app's classes stay out of reach. Names may carry the same letters, digits, dashes and underscores the CSS side accepts (sanitizeStyle keeps `cw-[\w-]*` selectors), so the markup and its styles can agree. The clock classes are the exception: the wall fills a card that carries them (see tickClock in wall.ts). */
 const CLASS_NAME = /^(?:cw-[\w-]*|card__clock(?:-time|-date)?)$/i;
@@ -230,8 +231,23 @@ export function sanitizeHtml(html: string, scope?: string): string {
   // allowlist here.
   const doc = new DOMParser().parseFromString(clean, 'text/html');
   for (const el of doc.body.querySelectorAll<HTMLElement>('*')) {
-    // Only mail links stay links. Any other link could take the app's page away.
-    if (el.tagName === 'A' && !MAILTO.test(el.getAttribute('href') ?? '')) el.removeAttribute('href');
+    // Mail links stay as they are, so the reader's mail app opens. A web
+    // link is kept but aimed at a new tab, so following it cannot take
+    // the app's page away, and without a referrer or opener access:
+    // target and rel are not in ATTRIBUTES, so DOMPurify has dropped
+    // them and they are written back here. Images stay on the app's own
+    // route: the widened URI check also let a web source through here,
+    // and that attribute is taken back out (the image then has no
+    // source and drops below).
+    if (el.tagName === 'A') {
+      const href = el.getAttribute('href') ?? '';
+      if (!MAILTO.test(href) && !WEB.test(href)) el.removeAttribute('href');
+      else if (WEB.test(href)) {
+        el.setAttribute('target', '_blank');
+        el.setAttribute('rel', 'noopener noreferrer');
+      }
+    }
+    if (el.tagName === 'IMG' && !/^\/images\//i.test(el.getAttribute('src') ?? '')) el.removeAttribute('src');
     // An image whose address was not allowed would show as a broken image.
     if (el.tagName === 'IMG' && !el.getAttribute('src')) el.remove();
 

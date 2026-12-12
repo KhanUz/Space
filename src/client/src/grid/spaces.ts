@@ -116,6 +116,14 @@ function saveSpaceSettings(s: SpaceSettings): void {
   } catch {
     /* private mode or quota: the settings just don't persist */
   }
+  savedHook?.(s);
+}
+
+/** Called by the wall after every save, so the settings reach the account's shelf in the database. */
+let savedHook: ((s: SpaceSettings) => void) | null = null;
+
+export function onSpaceSettingsSaved(fn: (s: SpaceSettings) => void): void {
+  savedHook = fn;
 }
 
 export class Spaces {
@@ -159,6 +167,14 @@ export class Spaces {
   /** Change settings (validated and persisted). A pending switch is cancelled. */
   apply(patch: Partial<SpaceSettings>): void {
     this.values = resolveSettings({ ...this.values, ...patch });
+    saveSpaceSettings(this.values);
+    this.cancel();
+    this.applyZoomLimits();
+  }
+
+  /** Adopt a whole settings set (what a saved account brings on sign-in); persisted like apply. */
+  replace(settings: SpaceSettings): void {
+    this.values = resolveSettings(settings);
     saveSpaceSettings(this.values);
     this.cancel();
     this.applyZoomLimits();

@@ -115,7 +115,6 @@ export function publicLayout(): LayoutCard[] {
 // ---- Private layout (user-editable) ----
 
 const PRIV_KEY = 'todaywall.layout.private';
-
 export function defaultPrivateLayout(): LayoutCard[] {
   // A block of cards centred on the origin (the corner of cells 0,0),
   // so entering my wall always reads the same: the clock and the class
@@ -182,6 +181,19 @@ export function savePrivateLayout(cards: LayoutCard[]): void {
   } catch {
     /* non-fatal */
   }
+  savedHook?.(cards);
+}
+
+/** Called by the wall after every save, so the layout reaches the account's shelf in the database. */
+let savedHook: ((cards: LayoutCard[]) => void) | null = null;
+
+export function onPrivateLayoutSaved(fn: (cards: LayoutCard[]) => void): void {
+  savedHook = fn;
+}
+
+/** The layout as it stands, for capturing a profile before a sign-out. */
+export function currentPrivateLayout(): LayoutCard[] {
+  return loadPrivateLayout();
 }
 
 /**

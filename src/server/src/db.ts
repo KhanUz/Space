@@ -67,6 +67,12 @@ export interface Db {
   feedSet(source: string, payload: unknown): void;
   imageCreate(id: string, ownerId: string, mime: string, w: number, h: number, bytes: Buffer): void;
   imageGet(id: string): { ownerId: string; mime: string; w: number; h: number; bytes: Buffer } | undefined;
+
+  /* Per-user saved customizations (wall layout, templates, shaders, settings). */
+  prefGet(userId: string, key: string): string | undefined;
+  prefSet(userId: string, key: string, value: string): void;
+  prefsOf(userId: string): Record<string, string>;
+
   kvGet(key: string): string | undefined;
   kvSet(key: string, value: string): void;
 }
@@ -186,6 +192,18 @@ CREATE TABLE IF NOT EXISTS images (
 CREATE TABLE IF NOT EXISTS kv (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL
+);
+
+-- One user's saved customizations, one row per kind of thing (the wall
+-- layout, the templates, the wall shaders, the space settings). The
+-- value is a JSON string the client wrote; the server does not read
+-- inside it beyond checking that it parses.
+CREATE TABLE IF NOT EXISTS prefs (
+  user_id TEXT NOT NULL REFERENCES users(id),
+  key TEXT NOT NULL,
+  value TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (user_id, key)
 );
 `;
 
@@ -538,6 +556,27 @@ export function openDb(path: string): Db {
         h: r.h as number,
         bytes: r.bytes as Buffer,
       };
+    },
+
+    prefGet(userId, key) {
+      const r = stmt(`SELECT value FROM prefs WHERE user_id = ? AND key = ?`).get(userId, key) as
+        Row | undefined;
+      return r ? (r.value as string) : undefined;
+    },
+
+    prefSet(userId, key, value) {
+      stmt(
+        `INSERT INTO prefs (user_id, key, value, updated_at) VALUES (?,?,?,?)
+         ON CONFLICT(user_id, key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
+      ).run(userId, key, value, now());
+    },
+
+    prefsOf(userId) {
+      const rows = stmt(`SELECT key, value FROM prefs WHERE user_id = ?`).all(userId) as
+        unknown as Row[];
+      const out: Record<string, string> = {};
+      for (const r of rows) out[r.key as string] = r.value as string;
+      return out;
     },
 
     kvGet(key) {

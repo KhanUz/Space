@@ -7,6 +7,7 @@ import {
   publicLayout, loadPrivateLayout, savePrivateLayout, moveCard, stretchCard,
   cardRecordToLayout,
   setCardCode, freeSpot,
+  onPrivateLayoutSaved,
   type LayoutCard,
   type CardEdges,
 } from './grid/layouts';
@@ -16,12 +17,14 @@ import {
 import { cardClassName, cardMarkup, clockFace } from './cards/render';
 import { sanitizeHtml } from './cards/sanitize';
 import { splitShaders, compileEffect, shaderAnimates, shaderReacts, loadWallShader, saveWallShader } from './grid/shaders';
+import { resolveSettings, onSpaceSettingsSaved, type SpaceSettings } from './grid/spaces';
 import { WallGL, type CardDraw } from './grid/gl';
 import { EffectManager, type EffectFrame } from './grid/effects';
 import { ServerLink, objectToStrings, type SchedulePayload } from './server';
 import type { CardRecord } from '../../shared/cards.ts';
 import { editWindow, type EditWindow, type EditWindowProblem } from './ui/editwindow';
 import { codePanel, type CodePanel } from './ui/codepanel';
+import { setTemplates, currentTemplates, onTemplatesSaved, type CardTemplate } from './cards/templates';
 import { showModalDismissing } from './ui/dialog';
 
 // Two separate walls on one canvas: a public wall with an admin-set
@@ -271,6 +274,17 @@ export class Wall {
         : null;
     this.cam.onUserZoom = (dir) => this.spaces.userZoom(dir);
     this.privateCards = loadPrivateLayout();
+    // The guest set as it stands now: what sign-out restores, so two
+    // accounts and a guest on one machine each keep their own wall.
+    this.guestProfile = {
+      'layout.private': JSON.stringify(this.privateCards),
+      templates: JSON.stringify(currentTemplates()),
+      'shader.public': JSON.stringify(loadWallShader('public') ?? null),
+      'shader.private': JSON.stringify(loadWallShader('private') ?? null),
+      'space.settings': JSON.stringify(this.spaces.settings),
+    };
+    // Every save the wall makes rides to the signed-in account's shelf.
+    this.attachPrefHooks();
     // The wall answers read-first: view mode until its owner says
     // edit. The saved wish of the account that signs in is honoured
     // when the session comes back (syncAccount).
@@ -325,11 +339,140 @@ export class Wall {
 
   // ---- data ----
 
+  /**
+   * The account whose customizations the wall is holding, or null for
+   * the shared guest set. When it changes (a sign-in, a sign-out) the
+   * wall swaps what it holds: the old account's set is saved to its
+   * shelf in the database, the new account's is taken down and applied.
+   * That is why two accounts on one machine no longer read each other's
+   * walls: the browser keeps only whoever is signed in, the database
+   * keeps every account's own.
+   */
+  private prefsOwner: string | null = null;
+  /** The guest set as the wall found it at boot, restored on sign-out. */
+  private guestProfile: Record<string, string> | null = null;
+  /** Debounce timers for pushes to the signed-in account's shelf. */
+  private prefPushTimers = new Map<string, number>();
+
+  /** What the wall holds now, as the five shelf values. */
+  private captureProfile(): Record<string, string> {
+    return {
+      'layout.private': JSON.stringify(loadPrivateLayout()),
+      templates: JSON.stringify(currentTemplates()),
+      'shader.public': JSON.stringify(loadWallShader('public') ?? null),
+      'shader.private': JSON.stringify(loadWallShader('private') ?? null),
+      'space.settings': JSON.stringify(this.spaces.settings),
+    };
+  }
+
+  /** Adopt a shelf: the account's saved customizations become the wall's. */
+  private applyProfile(prefs: Record<string, string>): void {
+    const take = <T,>(key: string, vet: (v: unknown) => T | null): T | null => {
+      const raw = prefs[key];
+      if (typeof raw !== 'string' || raw === '') return null;
+      try {
+        const parsed: unknown = JSON.parse(raw);
+        return vet(parsed);
+      } catch {
+        return null;
+      }
+    };
+    const cards = take('layout.private', (v) =>
+      Array.isArray(v) && v.length > 0 && v.every((c) => c && typeof c === 'object' && typeof (c as LayoutCard).id === 'string')
+        ? (v as LayoutCard[]) : null);
+    if (cards) {
+      // Local cards only (the demo cards a server room added ride their
+      // own snapshot), written through the usual save path so the
+      // browser's cache follows.
+      const local = cards.filter((c) => !c.remote);
+      savePrivateLayout(local);
+      this.privateCards = local;
+      if (this.spaces.current === 'private') this.rebuildIndex();
+    }
+    const templates = take('templates', (v) =>
+      Array.isArray(v) && v.every((t) => t && typeof t === 'object' && typeof (t as CardTemplate).id === 'string' && typeof (t as CardTemplate).code === 'string')
+        ? (v as CardTemplate[]) : null);
+    if (templates) setTemplates(templates);
+    for (const space of ['public', 'private'] as const) {
+      const code = take(`shader.${space}`, (v) => (typeof v === 'string' || v === null ? (v as string | null) : null));
+      if (code !== null) {
+        saveWallShader(space, code);
+        // The shader of the wall on screen must be recompiled now, or it
+        // would keep running the one from before the swap until a switch.
+        if (this.spaces.current === space) this.setWallShader(code, false, space);
+      }
+    }
+    const settings = take('space.settings', (v) =>
+      v && typeof v === 'object' ? resolveSettings(v as Partial<SpaceSettings>) : null);
+    if (settings) this.spaces.replace(settings);
+  }
+
+  /** Push one value to the signed-in account's shelf, debounced per key. */
+  private schedulePrefPush(key: string): void {
+    if (this.prefsOwner === null) return; // guest work stays in the browser only
+    const held = this.prefPushTimers.get(key);
+    if (held !== undefined) clearTimeout(held);
+    this.prefPushTimers.set(key, window.setTimeout(() => {
+      this.prefPushTimers.delete(key);
+      void this.server.savePref(key, this.captureProfile()[key]);
+    }, 900) as unknown as number);
+  }
+
+  /** Save everything held to an account's shelf at once, no debounce. */
+  private flushProfileTo(userId: string): void {
+    for (const timer of this.prefPushTimers.values()) clearTimeout(timer);
+    this.prefPushTimers.clear();
+    for (const [key, value] of Object.entries(this.captureProfile())) {
+      void this.server.savePrefAs(userId, key, value);
+    }
+  }
+
+  /**
+   * Wire the wall's save paths to the shelf: every customization the
+   * user changes is written to localStorage as before (the offline
+   * cache) and, signed in, pushed to their account in the database.
+   */
+  private attachPrefHooks(): void {
+    onPrivateLayoutSaved(() => this.schedulePrefPush('layout.private'));
+    onTemplatesSaved(() => this.schedulePrefPush('templates'));
+    onSpaceSettingsSaved(() => this.schedulePrefPush('space.settings'));
+    // The wall shader is saved through setWallShader, which pushes
+    // itself when its `save` argument is true.
+  }
+
   /** The dock's account button mirrors the session state. */
   private syncAccount(): void {
     const user = this.server.state.user;
     this.dock.showAccount(user?.displayName ?? null);
     this.dock.showAdmin(user?.isAdmin === true);
+    // The shelf swap: only when the account actually changed, so the
+    // regular syncs the dock asks for stay cheap.
+    const uid = user?.id ?? null;
+    if (uid !== this.prefsOwner) {
+      const previous = this.prefsOwner;
+      this.prefsOwner = uid;
+      if (previous !== null && uid !== null) {
+        // A straight switch between two signed-in accounts: the wall's
+        // set goes to the account that is leaving, under its remembered
+        // token (the cookie now names the other account). The flush of
+        // a sign-out has already happened in the dock, while that
+        // session still stood.
+        this.flushProfileTo(previous);
+      }
+      void (async () => {
+        if (uid === null) {
+          // Signed out: the guest set the page booted with comes back.
+          if (this.guestProfile) this.applyProfile(this.guestProfile);
+          return;
+        }
+        // Signed in: the account's shelf is the truth. A shelf with
+        // nothing on it yet (a fresh account) keeps what is on the wall,
+        // and the first save raises it to the database.
+        const prefs = await this.server.prefs();
+        if (this.prefsOwner !== uid) return; // the account changed again meanwhile
+        if (Object.keys(prefs).length > 0) this.applyProfile(prefs);
+      })();
+    }
     // The dock's mode toggle follows too: signing in as the admin
     // unlocks edit on the public wall; signing out greys it again.
     this.litDock();
@@ -779,7 +922,10 @@ export class Wall {
       // Only the check was wanted: no card is drawn with these.
       for (const p of programs) this.gl.releaseProgram(p);
     }
-    if (save) saveWallShader(space, kept);
+    if (save) {
+      saveWallShader(space, kept);
+      this.schedulePrefPush(`shader.${space}`);
+    }
     return {};
   }
 
@@ -1310,6 +1456,10 @@ export class Wall {
         return 'error' in res ? res.error : null;
       },
       logout: () => {
+        // The account's shelf is written while its session still stands:
+        // logout drops the cookie and the session with it, and a flush
+        // sent afterwards would arrive as nobody.
+        if (this.prefsOwner !== null) this.flushProfileTo(this.prefsOwner);
         void this.server.logout().then(() => this.syncAccount());
       },
     }, {

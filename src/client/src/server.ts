@@ -56,6 +56,12 @@ export function objectToStrings(data: Record<string, unknown>): Record<string, s
 export class ServerLink {
   private socket: Socket | null = null;
   state: ServerState = { connected: false, user: null, news: [] };
+  /**
+   * The session token seen for each account, kept so a shelf write can
+   * still be sent as that account after the cookie has moved on (a
+   * sign-out flushing the wall back before the guest set returns).
+   */
+  private tokens = new Map<string, string>();
   private listeners = new Set<Listener>();
   /** Grid rooms joined so far; re-joined on every (re)connect. */
   private rooms = new Set<string>(['grid:public']);
@@ -232,6 +238,48 @@ export class ServerLink {
 
   /* ----- accounts: register, login, logout ----- */
 
+  /** Every customization the signed-in user saved on the server:
+   * {key: value} with JSON-string values, empty when away or refused. */
+  async prefs(): Promise<Record<string, string>> {
+    try {
+      const res = await fetch('/api/prefs');
+      if (!res.ok) return {};
+      const data = (await res.json()) as { prefs?: Record<string, string> };
+      return data.prefs ?? {};
+    } catch {
+      return {};
+    }
+  }
+
+  /** Save one customization for the signed-in user; false when refused.
+   * The cookie carries the identity, so no token is needed here. */
+  async savePref(key: string, value: unknown): Promise<boolean> {
+    return this.putPref(`/api/prefs/${encodeURIComponent(key)}`, value, undefined);
+  }
+
+  /** The same, but as a given account (its remembered token): the flush
+   * that runs when that account has just signed out, so the
+   * customizations the wall held for it land in the database. Without a
+   * remembered token the browser's cookies stand in (same origin),
+   * which covers a session that began before this page did. */
+  async savePrefAs(userId: string, key: string, value: unknown): Promise<boolean> {
+    return this.putPref(`/api/prefs/${encodeURIComponent(key)}`, value, this.tokens.get(userId));
+  }
+  private async putPref(path: string, value: unknown, token: string | undefined): Promise<boolean> {
+    try {
+      const headers: Record<string, string> = { 'content-type': 'application/json' };
+      if (token) headers.authorization = `Bearer ${token}`;
+      const res = await fetch(path, {
+        method: 'PUT',
+        headers,
+        body: JSON.stringify({ value }),
+      });
+      return res.ok;
+    } catch {
+      return false;
+    }
+  }
+
   /** Create an account and start its session. Error text on refusal. */
   async register(args: {
     username: string;
@@ -317,6 +365,10 @@ export class ServerLink {
       }
       const user = (data as { user?: ServerState['user'] }).user;
       if (!user) return { error: 'no user in the answer' };
+      // The token of this sign-in is kept for the account it belongs to:
+      // the shelf flush after a later sign-out authenticates with it.
+      const token = (data as { token?: string }).token;
+      if (typeof token === 'string' && token !== '') this.tokens.set(user.id, token);
       this.state.user = user;
       this.reopen();
       this.tell();

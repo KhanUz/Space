@@ -261,8 +261,15 @@ export const BUILTIN_TEMPLATES: CardTemplate[] = [
 /** localStorage key: the templates the user saved. */
 const STORE_KEY = 'todaywall.templates';
 
-/** The templates the user saved on this browser. Saved canvas templates are dropped: canvas code is planned, not built. */
-export function loadTemplates(): CardTemplate[] {
+/**
+ * The user's templates as they are now, in memory. Null until the list
+ * is first read: a saved profile (an account signing in) replaces the
+ * list wholesale, so memory is the truth once someone has.
+ */
+let mine: CardTemplate[] | null = null;
+
+/** Read and vet the list saved in this browser. */
+function readLocal(): CardTemplate[] {
   try {
     const parsed = JSON.parse(localStorage.getItem(STORE_KEY) ?? '[]') as CardTemplate[];
     if (!Array.isArray(parsed)) return [];
@@ -279,12 +286,43 @@ export function loadTemplates(): CardTemplate[] {
   }
 }
 
+export function loadTemplates(): CardTemplate[] {
+  if (mine === null) mine = readLocal();
+  return mine;
+}
+
 export function saveTemplates(templates: CardTemplate[]): void {
+  mine = templates;
   try {
     localStorage.setItem(STORE_KEY, JSON.stringify(templates));
   } catch {
     /* private mode or quota: the templates last for this visit */
   }
+  savedHook?.(templates);
+}
+
+/** Swap the whole user list: what a saved account adopts on sign-in.
+ * The browser's copy is refreshed too, but nothing is pushed: the list
+ * came from the account's shelf in the database. */
+export function setTemplates(templates: CardTemplate[]): void {
+  mine = templates;
+  try {
+    localStorage.setItem(STORE_KEY, JSON.stringify(templates));
+  } catch {
+    /* non-fatal */
+  }
+}
+
+/** The user's list as it is right now, for capturing a profile. */
+export function currentTemplates(): CardTemplate[] {
+  return loadTemplates();
+}
+
+/** Called by the wall after every save, so the list reaches the account's shelf in the database. */
+let savedHook: ((templates: CardTemplate[]) => void) | null = null;
+
+export function onTemplatesSaved(fn: (templates: CardTemplate[]) => void): void {
+  savedHook = fn;
 }
 
 /** Every template: the ones that come with the app, then the user's. */

@@ -528,7 +528,12 @@ export function compilePlain(gl: WebGL2RenderingContext): WebGLProgram {
   return result.program;
 }
 
-// ---- The wall shader of each space, kept in localStorage ----
+// ---- The wall shader of each space, kept in memory with localStorage behind it ----
+//
+// Memory is the truth once a shader is saved (or a saved account's
+// shader is adopted); localStorage stays as the offline cache.
+
+const shaderMemory = new Map<string, string | null>();
 
 function shaderKey(space: string): string {
   return `todaywall.shader.${space}`;
@@ -536,6 +541,7 @@ function shaderKey(space: string): string {
 
 /** The wall shader saved for a space, or null for none. */
 export function loadWallShader(space: string): string | null {
+  if (shaderMemory.has(space)) return shaderMemory.get(space) ?? null;
   try {
     return localStorage.getItem(shaderKey(space));
   } catch {
@@ -544,6 +550,7 @@ export function loadWallShader(space: string): string | null {
 }
 
 export function saveWallShader(space: string, code: string | null): void {
+  shaderMemory.set(space, code);
   try {
     if (code === null) localStorage.removeItem(shaderKey(space));
     else localStorage.setItem(shaderKey(space), code);

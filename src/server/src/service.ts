@@ -293,6 +293,39 @@ export class Service {
     return this.db.widgetsOf(viewer);
   }
 
+  /* ---------- saved customizations (per user) ---------- */
+
+  /**
+   * The keys a client may save its own things under. Everything else is
+   * refused, so one account cannot park arbitrary data here.
+   */
+  static readonly PREF_KEYS = ['layout.private', 'templates', 'shader.public', 'shader.private', 'space.settings'] as const;
+
+  /** Every saved customization of the viewer, as {key: value} JSON strings. */
+  prefsAll(viewer: string | null): Record<string, string> {
+    if (!viewer) throw new ServiceError(401, 'sign in to load your wall');
+    return this.db.prefsOf(viewer);
+  }
+
+  /** Save one of the viewer's own customizations; the value must be JSON. */
+  prefSet(viewer: string | null, key: string, value: string): { ok: true } {
+    if (!viewer) throw new ServiceError(401, 'sign in to save your wall');
+    if (!(Service.PREF_KEYS as readonly string[]).includes(key)) {
+      throw new ServiceError(400, 'unknown preference');
+    }
+    // A value that does not parse is refused before it lands.
+    try {
+      JSON.parse(value);
+    } catch {
+      throw new ServiceError(400, 'the value is not JSON');
+    }
+    if (Buffer.byteLength(value, 'utf8') > 512 * 1024) {
+      throw new ServiceError(400, 'preference too large');
+    }
+    this.db.prefSet(viewer, key, value);
+    return { ok: true };
+  }
+
   /* ---------- media ---------- */
 
   storeImage(viewer: string | null, bytes: Buffer, mime: string): { imageUrl: string } {

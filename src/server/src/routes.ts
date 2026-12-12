@@ -119,8 +119,11 @@ export function registerRoutes(app: FastifyInstance, deps: Deps): void {
     if (deps.adminUsername && parsed.data.username === deps.adminUsername) {
       db.userSetAdmin(user.id, true);
     }
-    setSession(reply, user.id);
-    return { user: { id: user.id, username: user.username, displayName: user.displayName, home: user.home, gridId: user.gridId, isAdmin: db.userById(user.id)?.isAdmin } };
+    const token = setSession(reply, user.id);
+    // The token rides the body too: the client keeps it per account so
+    // it can still write that account's saved customizations after the
+    // session has moved on (a sign-out mid-flight).
+    return { user: { id: user.id, username: user.username, displayName: user.displayName, home: user.home, gridId: user.gridId, isAdmin: db.userById(user.id)?.isAdmin }, token };
   });
 
   app.post('/api/auth/login', { preHandler: limitAuth }, async (req, reply) => {
@@ -130,7 +133,7 @@ export function registerRoutes(app: FastifyInstance, deps: Deps): void {
     if (!user || !verifyPin(parsed.data.pin, user.pinHash)) {
       return reply.code(401).send({ error: 'wrong username or pin' });
     }
-    setSession(reply, user.id);
+    const token = setSession(reply, user.id);
     const grid = db.gridsAll().find((g) => g.kind === 'home' && g.ownerId === user.id);
     return {
       user: {
@@ -141,6 +144,9 @@ export function registerRoutes(app: FastifyInstance, deps: Deps): void {
         home: grid ? { x: grid.originX, y: grid.originY } : undefined,
         isAdmin: db.userById(user.id)?.isAdmin,
       },
+      // As at register: the token rides the body for the client's
+      // per-account shelf writes.
+      token,
     };
   });
 
@@ -300,6 +306,27 @@ export function registerRoutes(app: FastifyInstance, deps: Deps): void {
 
   app.get('/api/widgets', async (req) => service.widgetsOf(viewerOf(req)));
 
+  /* ----- saved customizations (per signed-in user) ----- */
+
+  app.get('/api/prefs', async (req, reply) => {
+    try {
+      return { prefs: service.prefsAll(viewerOf(req)) };
+    } catch (e) {
+      return fail(reply, e);
+    }
+  });
+
+  app.put('/api/prefs/:key', { preHandler: limitWrites }, async (req, reply) => {
+    const key = String((req.params as { key: string }).key);
+    const body = (req.body ?? {}) as { value?: unknown };
+    const value = typeof body.value === 'string' ? body.value : JSON.stringify(body.value ?? null);
+    try {
+      return service.prefSet(viewerOf(req), key, value);
+    } catch (e) {
+      return fail(reply, e);
+    }
+  });
+
   app.post('/api/widgets', { preHandler: limitWrites }, async (req, reply) => {
     const parsed = z.object({
       kind: z.enum(['todo', 'class', 'mark']),
@@ -370,8 +397,7 @@ export function registerRoutes(app: FastifyInstance, deps: Deps): void {
     }
   });
 
-  app.get('/api/admin/reports', async (req, reply) => {
-    if (adminGuard(req, reply) === null) return;
+  app.get('/api/admin/reports', async (req, reply) => {    if (adminGuard(req, reply) === null) return;
     return { reports: service.reportsOpen() };
   });
 }

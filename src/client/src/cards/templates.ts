@@ -149,7 +149,7 @@ export const BUILTIN_TEMPLATES: CardTemplate[] = [
       + '</div>',
     css:
       '.cw-split { height: 100%; display: flex; column-gap: 6px; padding: 6px; background-color: #0d1117; }'
-      + '.cw-split__p { flex-grow: 1; padding: 8px; background-color: #161b22; border-top-left-radius: 8px; border-top-right-radius: 8px; border-bottom-right-radius: 8px; border-bottom-left-radius: 8px; }'
+      + '.cw-split__p { flex-grow: 1; padding: 8px; background-color: #161b22; }'
       + '.cw-split__p h3 { margin-top: 0px; margin-right: 0px; margin-bottom: 0px; margin-left: 0px; font-size: 11px; color: #58a6ff; }'
       + '.cw-split__p p { margin-top: 4px; margin-right: 0px; margin-bottom: 0px; margin-left: 0px; font-size: 12px; color: #c9d1d9; }'
       + '.cw-split__p--r h3 { color: #3fb950; }',
@@ -183,7 +183,7 @@ export const BUILTIN_TEMPLATES: CardTemplate[] = [
       + '  <p>Pin this here.</p>'
       + '</div>',
     css:
-      '.cw-sticky { height: 100%; display: flex; align-items: center; padding: 10px 12px; background-color: #f7c948; transform: rotate(-1.5deg); box-shadow: 3px 4px 8px rgba(0, 0, 0, 0.45); border-bottom-left-radius: 2px; border-bottom-right-radius: 2px; border-top-right-radius: 2px; }'
+      '.cw-sticky { height: 100%; display: flex; align-items: center; padding: 10px 12px; background-color: #f7c948; transform: rotate(-1.5deg); box-shadow: 3px 4px 8px rgba(0, 0, 0, 0.45); }'
       + '.cw-sticky p { margin-top: 0px; margin-right: 0px; margin-bottom: 0px; margin-left: 0px; font-size: 13px; line-height: 1.4; color: #402c00; }',
   },
   {
@@ -211,8 +211,8 @@ export const BUILTIN_TEMPLATES: CardTemplate[] = [
       '.cw-bar { height: 100%; display: flex; flex-direction: column; justify-content: center; row-gap: 6px; padding: 8px 12px; }'
       + '.cw-bar__row { display: flex; justify-content: space-between; font-size: 11px; color: #c9d1d9; }'
       + '.cw-bar__row strong { color: #3fb950; }'
-      + '.cw-bar__track { height: 8px; background-color: #21262d; border-top-left-radius: 4px; border-top-right-radius: 4px; border-bottom-right-radius: 4px; border-bottom-left-radius: 4px; overflow-x: hidden; overflow-y: hidden; }'
-      + '.cw-bar__fill { width: 64%; height: 100%; background-color: #3fb950; border-top-left-radius: 4px; border-bottom-left-radius: 4px; }',
+      + '.cw-bar__track { height: 8px; background-color: #21262d; overflow-x: hidden; overflow-y: hidden; }'
+      + '.cw-bar__fill { width: 64%; height: 100%; background-color: #3fb950; }',
   },
   {
     id: 'b-class', name: 'next class', builtin: true,
@@ -237,7 +237,7 @@ export const BUILTIN_TEMPLATES: CardTemplate[] = [
       + '</div>',
     css:
       '.cw-friend { height: 100%; display: flex; align-items: center; column-gap: 8px; padding: 8px 12px; background-color: #0d1117; }'
-      + '.cw-friend__dot { width: 10px; height: 10px; background-color: #3fb950; border-top-left-radius: 5px; border-top-right-radius: 5px; border-bottom-right-radius: 5px; border-bottom-left-radius: 5px; box-shadow: 0px 0px 6px #3fb950; }'
+      + '.cw-friend__dot { width: 10px; height: 10px; background-color: #3fb950; box-shadow: 0px 0px 6px #3fb950; }'
       + '.cw-friend span { font-size: 12px; color: #c9d1d9; }',
   },
   {
@@ -252,8 +252,8 @@ export const BUILTIN_TEMPLATES: CardTemplate[] = [
       '.cw-poll { height: 100%; display: flex; flex-direction: column; justify-content: center; row-gap: 5px; padding: 8px 12px; }'
       + '.cw-poll h3 { margin-top: 0px; margin-right: 0px; margin-bottom: 0px; margin-left: 0px; font-size: 12px; color: #e6edf3; }'
       + '.cw-poll__opt { display: flex; align-items: center; column-gap: 6px; font-size: 11px; color: #8b949e; }'
-      + '.cw-poll__bar--a { width: 78%; height: 6px; background-color: #58a6ff; border-top-left-radius: 3px; border-bottom-left-radius: 3px; }'
-      + '.cw-poll__bar--b { width: 22%; height: 6px; background-color: #484f58; border-top-left-radius: 3px; border-bottom-left-radius: 3px; }'
+      + '.cw-poll__bar--a { width: 78%; height: 6px; background-color: #58a6ff; }'
+      + '.cw-poll__bar--b { width: 22%; height: 6px; background-color: #484f58; }'
       + '.cw-poll__opt strong { color: #e6edf3; }',
   },
 ];

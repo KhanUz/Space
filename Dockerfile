@@ -14,6 +14,9 @@ RUN npm ci --omit=dev
 COPY dist/client ./dist/client
 COPY src/server ./src/server
 COPY src/shared ./src/shared
+# The seed, so `docker compose exec app node scripts/seed.mjs` (the
+# README's optional demo data) is there to run.
+COPY scripts ./scripts
 
 # sharp ships prebuilt binaries for musl via optional deps; fall back to
 # source build only if the prebuilt one is missing.

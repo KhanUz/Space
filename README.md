@@ -88,7 +88,8 @@ docker compose exec app node scripts/seed.mjs    # optional demo data
 curl http://IP:3000/api/health      # -> {"ok":true, ...}
 ```
 
-`.env` (see `.env.example`) holds the optional values:
+`.env` in the checkout holds the optional values (Docker Compose reads
+it when it starts the container, and the server reads it at boot):
 
 | Variable | Meaning |
 | --- | --- |

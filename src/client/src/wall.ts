@@ -1623,7 +1623,7 @@ export class Wall {
     if (this.server.state.user && card && html.trim() !== '' && this.spaces.current !== 'private') {
       void this.server.createCard({
         cx: card.cx, cy: card.cy, wCells: card.wCells, hCells: card.hCells,
-        kind: 'note', payload: objectToStrings(card.data ?? {}), html,
+        kind: 'note', payload: objectToStrings(card.data ?? {}), html, css, shaders,
       }).then((created) => {
         // The server has the card, with its own id: stand it where the
         // temporary one was, so later edits and drags reach it there.
@@ -1718,7 +1718,7 @@ export class Wall {
     this.hereCards = setCardCode(this.hereCards, card.id, checked, css, shaders);
     if (this.spaces.current === 'private') savePrivateLayout(this.privateCards);
     else if (card.remote) {
-      void this.server.patchCard(card.id, { html: checked || null });
+      void this.server.patchCard(card.id, { html: checked || null, css: css || null, shaders: shaders || null });
     }
     this.rebuildIndex();
     this.toast(`card saved at (${now.cx}, ${now.cy})`);
@@ -1743,6 +1743,7 @@ export class Wall {
       (c) => (c.id === cardId ? { ...c, shaders: code.trim() || undefined } : c),
     );
     if (this.spaces.current === 'private') savePrivateLayout(this.privateCards);
+    else if (now.remote) void this.server.patchCard(cardId, { shaders: code.trim() || null });
     this.rebuildIndex();
     return null;
   }

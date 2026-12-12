@@ -25,6 +25,10 @@ export interface CardRecord {
   payload: Record<string, string>;
   /** HTML the user wrote for their own wall; sanitized on the server. */
   html?: string;
+  /** CSS for a <style> block scoped to this card; filtered on the server. */
+  css?: string;
+  /** GLSL effects that change how the card is drawn; text kept as written. */
+  shaders?: string;
   authorId: string;
   createdAt: string;
   updatedAt: string;
@@ -70,6 +74,7 @@ export const SERVER_MAX_CARD_H = Math.min(3, MAX_CARD_H);
 export const MIN_EXPIRES_IN = 60;
 export const MAX_EXPIRES_IN = 7 * 24 * 60 * 60;
 
-/** Slot payload size cap, and the custom HTML cap (PLAN.md 6.6). */
+/** Payload and custom code caps (PLAN.md 6.6). */
 export const MAX_PAYLOAD_BYTES = 8 * 1024;
 export const MAX_HTML_BYTES = 4 * 1024;
+export const MAX_CSS_BYTES = 4 * 1024;

@@ -298,6 +298,8 @@ export function cardRecordToLayout(card: CardRecord): LayoutCard {
     hCells: card.hCells,
     data,
     html: card.html,
+    css: card.css,
+    shaders: card.shaders,
     remote: true,
   };
 }

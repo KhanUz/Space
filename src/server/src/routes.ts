@@ -12,7 +12,7 @@ import { takeToken, retryAfter } from './ratelimit.ts';
 import { registerUser, USERNAME_RE, PIN_RE } from './accounts.ts';
 import {
   SERVER_MAX_CARD_W, SERVER_MAX_CARD_H, MIN_EXPIRES_IN, MAX_EXPIRES_IN,
-  MAX_HTML_BYTES,
+  MAX_HTML_BYTES, MAX_CSS_BYTES,
 } from '../../shared/cards.ts';
 
 const SESSION_TTL_MS = 30 * 86400_000;
@@ -209,6 +209,8 @@ export function registerRoutes(app: FastifyInstance, deps: Deps): void {
     look: z.string().max(20).optional(),
     payload: z.record(z.string(), z.string().max(2000)).default({}),
     html: z.string().max(MAX_HTML_BYTES).optional(),
+    css: z.string().max(MAX_CSS_BYTES).optional(),
+    shaders: z.string().max(MAX_CSS_BYTES).optional(),
     expiresInSeconds: z.number().int().min(MIN_EXPIRES_IN).max(MAX_EXPIRES_IN).optional(),
   });
 
@@ -231,6 +233,8 @@ export function registerRoutes(app: FastifyInstance, deps: Deps): void {
     look: z.string().max(20).optional(),
     payload: z.record(z.string(), z.string().max(2000)).optional(),
     html: z.string().max(MAX_HTML_BYTES).nullable().optional(),
+    css: z.string().max(MAX_CSS_BYTES).nullable().optional(),
+    shaders: z.string().max(MAX_CSS_BYTES).nullable().optional(),
   });
 
   app.patch('/api/cards/:id', { preHandler: limitWrites }, async (req, reply) => {

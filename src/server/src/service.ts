@@ -7,7 +7,7 @@ import type { Db } from './db.ts';
 import type { Feeds } from './feeds.ts';
 import type { Emitter } from './live.ts';
 import { canRead, canWrite, roleIn } from './permissions.ts';
-import { sanitizeHtml } from './sanitize.ts';
+import { sanitizeHtml, sanitizeStyle } from './sanitize.ts';
 import {
   MIN_EXPIRES_IN, MAX_EXPIRES_IN,
   MAX_PAYLOAD_BYTES, type CardRecord, type CardKind, type GridRecord,
@@ -24,6 +24,10 @@ export interface CardInput {
   look?: string;
   payload: Record<string, string>;
   html?: string | null;
+  /** CSS for a <style> block scoped to the card; filtered on the server. */
+  css?: string | null;
+  /** GLSL effects for the card; only size-checked, the client compiles. */
+  shaders?: string | null;
   expiresInSeconds?: number;
 }
 
@@ -128,6 +132,11 @@ export class Service {
         ? undefined
         : sanitizeHtml(input.html);
 
+    const css =
+      input.css === undefined || input.css === null
+        ? undefined
+        : sanitizeStyle(input.css) || undefined;
+
     const card: CardRecord = {
       id: randomUUID(),
       gridId,
@@ -137,6 +146,8 @@ export class Service {
       look: input.look,
       payload,
       html,
+      css,
+      shaders: input.shaders ?? undefined,
       authorId: viewer,
       createdAt: now,
       updatedAt: now,
@@ -158,6 +169,12 @@ export class Service {
     if (patch.payload !== undefined) next.payload = this.checkPayload(patch.payload);
     if (patch.html !== undefined) {
       next.html = patch.html === null ? undefined : sanitizeHtml(patch.html);
+    }
+    if (patch.css !== undefined) {
+      next.css = patch.css === null ? undefined : sanitizeStyle(patch.css) || undefined;
+    }
+    if (patch.shaders !== undefined) {
+      next.shaders = patch.shaders === null ? undefined : patch.shaders;
     }
     if (patch.theme !== undefined) next.theme = patch.theme;
     if (patch.look !== undefined) next.look = patch.look;

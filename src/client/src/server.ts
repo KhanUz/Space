@@ -397,6 +397,8 @@ export class ServerLink {
     kind: string;
     payload: Record<string, string>;
     html?: string;
+    css?: string;
+    shaders?: string;
     expiresInSeconds?: number;
   }): Promise<CardRecord | null> {
     try {
@@ -412,7 +414,7 @@ export class ServerLink {
     }
   }
 
-  /** Move or resize a card the user owns. */
+  /** Move or resize a card, or change its code, when the user owns it. */
   async patchCard(id: string, patch: Partial<{
     cx: number;
     cy: number;
@@ -420,6 +422,8 @@ export class ServerLink {
     hCells: number;
     payload: Record<string, string>;
     html: string | null;
+    css: string | null;
+    shaders: string | null;
   }>): Promise<CardRecord | null> {
     try {
       const res = await fetch(`/api/cards/${id}`, {

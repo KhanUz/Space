@@ -144,6 +144,8 @@ CREATE TABLE IF NOT EXISTS cards (
   look TEXT,
   payload TEXT NOT NULL,
   html TEXT,
+  css TEXT,
+  shaders TEXT,
   author_id TEXT NOT NULL,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL,
@@ -223,6 +225,8 @@ function rowToCard(r: Row): CardRecord {
     look: (r.look as string) ?? undefined,
     payload: JSON.parse(r.payload as string),
     html: (r.html as string) ?? undefined,
+    css: (r.css as string) ?? undefined,
+    shaders: (r.shaders as string) ?? undefined,
     authorId: r.author_id as string,
     createdAt: r.created_at as string,
     updatedAt: r.updated_at as string,
@@ -236,6 +240,12 @@ export function openDb(path: string): Db {
   db.exec('PRAGMA journal_mode = WAL');
   db.exec('PRAGMA foreign_keys = ON');
   db.exec(SCHEMA);
+  // A table made by an older build has no CSS and shader columns; adding
+  // them keeps the world's cards (and their stored code) through the
+  // upgrade.
+  const columns = (db.prepare(`PRAGMA table_info(cards)`).all() as Array<{ name: string }>).map((c) => c.name);
+  if (!columns.includes('css')) db.exec(`ALTER TABLE cards ADD COLUMN css TEXT`);
+  if (!columns.includes('shaders')) db.exec(`ALTER TABLE cards ADD COLUMN shaders TEXT`);
 
   const stmt = (sql: string) => db.prepare(sql);
 
@@ -246,12 +256,13 @@ export function openDb(path: string): Db {
   return {
     cardCreate(c) {
       stmt(
-        `INSERT INTO cards (id, grid_id, cx, cy, w_cells, h_cells, kind, theme, look, payload, html,
+        `INSERT INTO cards (id, grid_id, cx, cy, w_cells, h_cells, kind, theme, look, payload, html, css, shaders,
           author_id, created_at, updated_at, expires_at, hidden)
-         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
       ).run(
         c.id, c.gridId, c.cx, c.cy, c.wCells, c.hCells, c.kind, c.theme ?? null, c.look ?? null,
-        JSON.stringify(c.payload), c.html ?? null, c.authorId, c.createdAt, c.updatedAt,
+        JSON.stringify(c.payload), c.html ?? null, c.css ?? null, c.shaders ?? null,
+        c.authorId, c.createdAt, c.updatedAt,
         c.expiresAt ?? null, c.hidden ? 1 : 0,
       );
     },
@@ -267,10 +278,11 @@ export function openDb(path: string): Db {
       const next = { ...cur, ...patch, updatedAt: now() };
       stmt(
         `UPDATE cards SET cx=?, cy=?, w_cells=?, h_cells=?, kind=?, theme=?, look=?, payload=?,
-         html=?, expires_at=?, hidden=?, updated_at=? WHERE id=?`,
+         html=?, css=?, shaders=?, expires_at=?, hidden=?, updated_at=? WHERE id=?`,
       ).run(
         next.cx, next.cy, next.wCells, next.hCells, next.kind, next.theme ?? null, next.look ?? null,
-        JSON.stringify(next.payload), next.html ?? null, next.expiresAt ?? null,
+        JSON.stringify(next.payload), next.html ?? null, next.css ?? null, next.shaders ?? null,
+        next.expiresAt ?? null,
         next.hidden ? 1 : 0, next.updatedAt, id,
       );
     },

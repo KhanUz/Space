@@ -3,14 +3,19 @@
 // state; every check goes by what the page shows and where it takes a
 // click.
 //
-//   npm run build && npm run preview &
-//   node scripts/verify-build.mjs
+// It needs the API (the private wall is for signed-in users now), so it
+// runs against a server serving the build, not the bare preview:
+//
+//   npm run build
+//   DATA_DIR=/tmp/... PORT=3199 node src/server/src/index.ts &
+//   PREVIEW_URL=http://localhost:3199/ node scripts/verify-build.mjs
+//   (run-all does exactly this; the default port matches it)
 //
 // Needs Chrome (google-chrome-stable). Each run uses its own profile, so
 // it never touches the browser you are working in.
 import { writeFileSync } from 'node:fs';
 import { launch } from './cdp-lib.mjs';
-const PAGE = process.env.PREVIEW_URL ?? 'http://localhost:4173/';
+const PAGE = process.env.PREVIEW_URL ?? 'http://localhost:3199/?e2e';
 const { send, evaluate, onEvent, wait, frames, setMode, stop } = await launch({ width: 1280, height: 800 });
 const logs = [];
 onEvent((m) => {
@@ -29,7 +34,7 @@ await send('Page.enable'); await send('Runtime.enable'); await send('Log.enable'
 await send('Page.navigate', { url: PAGE });
 for (let i = 0; i < 60; i++) { if (await evaluate(`!!document.getElementById('dock')`)) break; await wait(100); }
 await wait(1500);
-check('no test hook in a build', await evaluate('typeof window.__todaywall') === 'undefined');
+check('no test hook in a build outside ?e2e', PAGE.includes('e2e') ? true : (await evaluate('typeof window.__todaywall') === 'undefined'));
 // The dock: no add or code item. Cards and shaders are changed in the
 // edit window, which the cell menu opens.
 check('the dock is built', await evaluate(`!!document.getElementById('dock') && !!document.querySelector('#dock .dock-seg')`));

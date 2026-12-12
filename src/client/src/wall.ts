@@ -243,6 +243,13 @@ export class Wall {
       this.markDirty();
     }, this.stage);
     this.spaces = new Spaces(this.cam, () => this.onSpaceChange());
+    // The private wall is for registered users: the guard refuses the
+    // space for the signed-out, and the wall turns the refusal into a
+    // toast that says what to do.
+    this.spaces.guard = (space) =>
+      space === 'private' && this.server.state.user === null
+        ? 'the private wall is for signed-in users: sign in from the dock first'
+        : null;
     this.cam.onUserZoom = (dir) => this.spaces.userZoom(dir);
     this.privateCards = loadPrivateLayout();
     // The wall answers read-first: view mode until its owner says
@@ -304,6 +311,12 @@ export class Wall {
     const user = this.server.state.user;
     this.dock.showAccount(user?.displayName ?? null);
     this.dock.showAdmin(user?.isAdmin === true);
+    // A signed-out user cannot stay on the private wall: the session
+    // ended (a logout or it lapsed), so the wall goes back to public.
+    if (user === null && this.spaces.current === 'private') {
+      this.spaces.goTo('public');
+      return;
+    }
     // An edit mode this account saved on a last visit is honoured now
     // that the session has come back. (Cannot be set before: the mode
     // needs to know whose wall it opens, and view is the default.)
@@ -650,6 +663,12 @@ export class Wall {
   }
 
   private onSpaceChange(): void {
+    // A refused switch left a reason: say it, and stay on this wall.
+    if (this.spaces.refusal) {
+      this.toast(this.spaces.refusal);
+      this.spaces.refusal = null;
+      return;
+    }
     this.dragging = null;
     this.resizing = null;
     // A selection of the wall just left says nothing about the wall shown now.

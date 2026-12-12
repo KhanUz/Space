@@ -88,7 +88,7 @@ for (const suite of list) {
     else await startServer(dir, undefined, suiteEnv);
     const run = spawnSync('node', suite.argv, {
       cwd: ROOT, encoding: 'utf8',
-      env: { ...suiteEnv, BASE_URL: BASE, PREVIEW_URL: `${BASE}/` },
+      env: { ...suiteEnv, BASE_URL: BASE, PREVIEW_URL: `${BASE}/?e2e` },
     });
     results.push({ label, ok: run.status === 0, out: run.stdout + run.stderr });
   } catch (e) {

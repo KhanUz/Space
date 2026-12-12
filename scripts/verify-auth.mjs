@@ -14,7 +14,7 @@
 import { writeFileSync } from 'node:fs';
 import { launch } from './cdp-lib.mjs';
 
-const PAGE = process.env.PREVIEW_URL ?? 'http://127.0.0.1:3199/';
+const PAGE = (process.env.PREVIEW_URL ?? 'http://127.0.0.1:3199/').replace('?e2e', '');
 const ADMIN_NAME = process.env.ADMIN_HERE ?? 'alice';
 const USER = `vic${Math.floor(Math.random() * 1e6)}`;
 

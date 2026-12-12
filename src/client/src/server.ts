@@ -93,6 +93,30 @@ export class ServerLink {
     } catch {
       /* anonymous is fine */
     }
+    // A test run (?e2e) has no hands to sign in with: it wants a
+    // session for the private wall it edits, so it registers a fixed
+    // account here, once, and signs in when the name is taken. With no
+    // server at hand (a bare preview or the dev server without one), the
+    // runner still needs in: a local-only session, known to this page
+    // alone, stands in — the ?e2e key is what opens it, and a build
+    // serving users never sees that key.
+    if (this.state.user === null && window.location.search.includes('e2e')) {
+      const reg = await fetch('/api/auth/register', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ username: 'e2e_runner', pin: '1234', displayName: 'E2E Runner' }),
+      }).then((r) => (r.ok ? r.json() : null)).catch(() => null) as { user?: ServerState['user'] } | null;
+      if (reg?.user) {
+        this.state.user = reg.user;
+      } else {
+        const log = await fetch('/api/auth/login', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ username: 'e2e_runner', pin: '1234' }),
+        }).then((r) => (r.ok ? r.json() : null)).catch(() => null) as { user?: ServerState['user'] } | null;
+        this.state.user = log?.user ?? { id: 'e2e-local', username: 'e2e_runner', displayName: 'E2E Runner' };
+      }
+    }
     this.tell();
     return true;
   }

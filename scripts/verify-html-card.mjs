@@ -7,7 +7,7 @@
 // Needs Chrome (google-chrome-stable). Uses its own profile.
 import { launch } from './cdp-lib.mjs';
 
-const PAGE = process.env.PREVIEW_URL ?? 'http://localhost:5173/';
+const PAGE = process.env.PREVIEW_URL ?? 'http://localhost:5173/?e2e';
 const { send, evaluate, onEvent, wait, frames, setMode, stop } = await launch({ width: 1400, height: 900 });
 const logs = [];
 onEvent((m) => {

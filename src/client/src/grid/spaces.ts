@@ -124,6 +124,17 @@ export class Spaces {
   /** 'hold' only: 0..1, how far an armed switch is from happening. 0 when none is armed. */
   progress = 0;
 
+  /** Why the last switch was refused, or null when none was (goTo clears it). */
+  refusal: string | null = null;
+
+  /**
+   * Set by the wall: when it answers who may enter, a switch asked by
+   * the zoom gesture or anything else is refused with the reason. The
+   * dock button checks first (to offer sign-in instead), the gesture
+   * goes through here and bounces off.
+   */
+  guard: ((space: SpaceId) => string | null) | null = null;
+
   private values: SpaceSettings;
   /** 'hold' only: the space an armed switch would go to. */
   private armed: SpaceId | null = null;
@@ -172,6 +183,15 @@ export class Spaces {
   /** Switch now: the confirmed zoom gesture, or a button. */
   goTo(space: SpaceId): void {
     if (space === this.current) return;
+    // The destination's doorkeeper answers before anything moves; the
+    // reason is shown by whoever asked (the wall listens for it).
+    const refused = this.guard?.(space) ?? null;
+    if (refused) {
+      this.refusal = refused;
+      this.onChange();
+      return;
+    }
+    this.refusal = null;
     this.cancel();
     this.current = space;
     this.applyZoomLimits();

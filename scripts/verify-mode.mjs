@@ -8,7 +8,7 @@
 // Needs Chrome (google-chrome-stable). Uses its own profile.
 import { launch } from './cdp-lib.mjs';
 
-const PAGE = process.env.PREVIEW_URL ?? 'http://localhost:5173/';
+const PAGE = process.env.PREVIEW_URL ?? 'http://localhost:5173/?e2e';
 const { send, evaluate, onEvent, wait, frames, setMode, mode, stop } = await launch({ width: 1400, height: 900 });
 const logs = [];
 onEvent((m) => {
@@ -184,11 +184,18 @@ const target = async () => {
     !dockItems.includes('add') && !dockItems.includes('code') && !dockItems.includes('settings')
       && dockItems.includes('templates'), JSON.stringify(dockItems));
 
-  // 5. Edit comes back from the dock toggle.
+  // 5. Edit comes back from the dock toggle. The mode key carries the
+  // account's id, and the ?e2e runner signs in as e2e_runner, so the
+  // key is found under that id, not the guest's.
   await setMode('edit');
   await wait(300);
-  const back = await evaluate(`localStorage.getItem('todaywall.mode:guest')`);
-  check('edit mode is the choice again', back === 'edit', back);
+  const back = await evaluate(`(function () {
+    for (const k of Object.keys(localStorage)) {
+      if (k.startsWith('todaywall.mode:') && localStorage.getItem(k) === 'edit') return k;
+    }
+    return null;
+  })()`);
+  check('edit mode is the choice again', back !== null, back);
   await click(await centre(-3, -2), 'right');
   check('and the menu answers a right click with everything again',
     JSON.stringify(await menu()) === JSON.stringify(['edit', 'delete']), JSON.stringify(await menu()));

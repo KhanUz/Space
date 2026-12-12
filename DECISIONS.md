@@ -54,3 +54,23 @@ machine, so the numbers are relative, not absolute.
   and well beyond the booth scale.
 - `scripts/load-pan.mjs` reproduces the pan number; `measure.mjs` keeps
   covering the shader states.
+
+## D3 — Each account's wall stays its own (Dec 13)
+
+Found the night before the booth: after the admin edited the personal
+wall and signed out, the next account to sign in on the same browser
+was shown the admin's wall. Two rules fix it, both in the client
+(`wall.ts`, `syncAccount` and `applyProfile`):
+
+- **The browser's cache belongs to whoever was last on screen.** A page
+  that opens signed in holds that account's wall, so it is not copied
+  as "the guest's wall" any more. The guest set that sign-out restores
+  is the standard set instead.
+- **A sign-in starts from the standard set.** The account's saved shelf
+  goes on top of it. Before, an account with nothing saved kept what was
+  on screen, which was the previous account's wall, and its first save
+  stored that wall under the new account.
+
+The server part was already right: `prefs` rows are keyed by user id,
+and only the signed-in account's rows are read or written. The check
+is the last section of `scripts/verify-auth.mjs`.

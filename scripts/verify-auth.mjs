@@ -11,6 +11,8 @@
 //   sign out    — the session ends and the button reads "sign in" again
 //   ownership   — a card posted while signed in carries its owner
 //   reports     — an admin sees the open report and hides/restores the card
+//   own wall    — the page reloads signed in as the admin, and a new
+//                 account that signs in after does not get the admin's wall
 import { writeFileSync } from 'node:fs';
 import { launch } from './cdp-lib.mjs';
 
@@ -18,7 +20,7 @@ const PAGE = (process.env.PREVIEW_URL ?? 'http://127.0.0.1:3199/').replace('?e2e
 const ADMIN_NAME = process.env.ADMIN_HERE ?? 'alice';
 const USER = `vic${Math.floor(Math.random() * 1e6)}`;
 
-const { send, evaluate, onEvent, wait, frames, stop } = await launch({ width: 1280, height: 800 });
+const { send, evaluate, onEvent, wait, frames, setMode, stop } = await launch({ width: 1280, height: 800 });
 const logs = [];
 onEvent((m) => {
   if (m.method === 'Runtime.exceptionThrown') logs.push('EXC ' + (m.params.exceptionDetails.exception?.description ?? m.params.exceptionDetails.text));
@@ -129,6 +131,61 @@ await frames(10);
 const backAgain = await evaluate(`document.querySelector('.admin__row').textContent.includes('restore')`);
 check('restoring flips the row to hide', backAgain === false, String(backAgain));
 await shot('auth-admin');
+
+/* --- two accounts on one machine keep their own walls --- */
+// The admin adds a card to the personal wall and the page is reloaded
+// while they are still signed in. Then the visitor signs in: the wall
+// they open must not be the admin's.
+const goPrivate = async () => { await evaluate(`document.getElementById('hud-private').click(); true`); await frames(20); };
+const cardsOnWall = () => evaluate(`document.querySelectorAll('#wall .card').length`);
+// A fresh page, as the admin would open it again (no popover open).
+await send('Page.navigate', { url: PAGE });
+for (let i = 0; i < 60; i++) { if (await evaluate(`!!document.getElementById('dock')`)) break; await wait(100); }
+await wait(1200);
+await evaluate(`document.querySelector('#welcome .welcome__start')?.click(); true`);
+await goPrivate();
+await setMode('edit');
+await wait(300);
+const wallBefore = await cardsOnWall();
+const steps = await evaluate(`(() => { const r = document.getElementById('wall').getBoundingClientRect(); return { x: r.left + r.width / 2 + (-4 + 0.5) * 161.8, y: r.top + r.height / 2 + (3 + 0.5) * 100 }; })()`);
+await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: steps.x, y: steps.y });
+await send('Input.dispatchMouseEvent', { type: 'mousePressed', x: steps.x, y: steps.y, button: 'right', buttons: 2, clickCount: 1 });
+await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: steps.x, y: steps.y, button: 'right', buttons: 0, clickCount: 1 });
+await wait(300);
+const menuOpen = await evaluate(`!!document.querySelector('.cell-menu [data-act="edit"]')`);
+if (menuOpen) await evaluate(`document.querySelector('.cell-menu [data-act="edit"]').click(); true`);
+await frames(4);
+const windowOpen = await evaluate(`!!document.querySelector('#edit-window .edit-shader[data-name="clock"]')`);
+if (windowOpen) {
+  await evaluate(`document.querySelector('#edit-window .edit-shader[data-name="clock"]').click(); true`);
+  await evaluate(`document.getElementById('edit-put').click(); true`);
+  await frames(20);
+  await wait(1500); // longer than the shelf push's debounce
+}
+const adminWall = await cardsOnWall();
+check('the admin added a card to the personal wall', adminWall === wallBefore + 1, `${wallBefore} before, ${adminWall} after; cell menu ${menuOpen}, edit window ${windowOpen}`);
+
+await send('Page.navigate', { url: PAGE });
+for (let i = 0; i < 60; i++) { if (await evaluate(`!!document.getElementById('dock')`)) break; await wait(100); }
+await wait(1200);
+await evaluate(`document.querySelector('#welcome .welcome__start')?.click(); true`);
+check('after the reload the admin is still signed in', (await accountButton()) !== 'sign in', await accountButton());
+await openAccount();
+await evaluate(`document.getElementById('account-signout').click(); true`);
+for (let i = 0; i < 40; i++) { if ((await accountButton()) === 'sign in') break; await wait(200); }
+await wait(600);
+// A brand-new account: its wall on the server is still empty, which is
+// the case in which the wall on screen used to be kept as its own.
+const FRESH = `fresh${Math.floor(Math.random() * 1e6)}`;
+await fill(FRESH, '1234', 'Fresh F');
+await evaluate(`document.getElementById('account-register').click(); true`);
+for (let i = 0; i < 30; i++) { const n = await note(); if (n && n !== 'making the wall…') break; await wait(200); }
+await wait(800);
+check('a new account signs in', (await accountButton()) === 'Fresh F', await accountButton());
+await goPrivate();
+await frames(20);
+const visitorWall = await cardsOnWall();
+check('a new account does not get the admin wall', visitorWall === wallBefore, `${visitorWall} cards on the new account's wall, ${adminWall} on the admin's (it started from ${wallBefore})`);
 
 console.log(failed ? `${failed} FAILED` : 'all passed');
 console.log(logs.length ? logs.slice(0, 6).join('\n') : 'no page errors');

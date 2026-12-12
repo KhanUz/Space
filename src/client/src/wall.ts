@@ -4,7 +4,7 @@ import { CELL_W, CELL_H } from '../../shared/coords';
 import { Spaces } from './grid/spaces';
 import { Dock, ModeSwitch } from './ui/hud';
 import {
-  loadPrivateLayout, savePrivateLayout, moveCard, stretchCard,
+  loadPrivateLayout, savePrivateLayout, defaultPrivateLayout, moveCard, stretchCard,
   cardRecordToLayout,
   setCardCode, freeSpot,
   onPrivateLayoutSaved,
@@ -276,6 +276,9 @@ export class Wall {
     this.privateCards = loadPrivateLayout();
     // The guest set as it stands now: what sign-out restores, so two
     // accounts and a guest on one machine each keep their own wall.
+    // That is right when the page opens as a guest. When it opens
+    // signed in, the browser holds that account's wall, and the first
+    // syncAccount (see `opening`) replaces this with the standard set.
     this.guestProfile = {
       'layout.private': JSON.stringify(this.privateCards),
       templates: JSON.stringify(currentTemplates()),
@@ -349,10 +352,32 @@ export class Wall {
    * keeps every account's own.
    */
   private prefsOwner: string | null = null;
-  /** The guest set as the wall found it at boot, restored on sign-out. */
+  /** The guest set: what sign-out restores. The standard set once the page is known to have opened signed in. */
   private guestProfile: Record<string, string> | null = null;
+  /**
+   * True until the wall has taken the session it opened with (the
+   * first syncAccount, from attachServer). What the browser holds
+   * until then is the cache of whoever was last on screen, so it is
+   * that account's to keep, never a guest's or the next account's.
+   */
+  private opening = true;
   /** Debounce timers for pushes to the signed-in account's shelf. */
   private prefPushTimers = new Map<string, number>();
+
+  /**
+   * The standard set: the wall as it is before anyone changes it. An
+   * account with nothing saved starts from it, and a browser that
+   * opened signed in hands it to the guest on sign-out.
+   */
+  private baseProfile(): Record<string, string> {
+    return {
+      'layout.private': JSON.stringify(defaultPrivateLayout()),
+      templates: JSON.stringify([]),
+      'shader.public': JSON.stringify(null),
+      'shader.private': JSON.stringify(null),
+      'space.settings': JSON.stringify(resolveSettings({})),
+    };
+  }
 
   /** What the wall holds now, as the five shelf values. */
   private captureProfile(): Record<string, string> {
@@ -377,9 +402,11 @@ export class Wall {
         return null;
       }
     };
+    // No cards saved means the standard wall, as it does when the
+    // browser's own copy is read (loadPrivateLayout).
     const cards = take('layout.private', (v) =>
-      Array.isArray(v) && v.length > 0 && v.every((c) => c && typeof c === 'object' && typeof (c as LayoutCard).id === 'string')
-        ? (v as LayoutCard[]) : null);
+      Array.isArray(v) && v.every((c) => c && typeof c === 'object' && typeof (c as LayoutCard).id === 'string')
+        ? (v.length > 0 ? (v as LayoutCard[]) : defaultPrivateLayout()) : null);
     if (cards) {
       // Local cards only (the demo cards a server room added ride their
       // own snapshot), written through the usual save path so the
@@ -394,13 +421,24 @@ export class Wall {
         ? (v as CardTemplate[]) : null);
     if (templates) setTemplates(templates);
     for (const space of ['public', 'private'] as const) {
-      const code = take(`shader.${space}`, (v) => (typeof v === 'string' || v === null ? (v as string | null) : null));
-      if (code !== null) {
-        saveWallShader(space, code);
-        // The shader of the wall on screen must be recompiled now, or it
-        // would keep running the one from before the swap until a switch.
-        if (this.spaces.current === space) this.setWallShader(code, false, space);
+      // A shader the set carries is applied even when it is none: the
+      // account removed it, and the one on screen, which was another
+      // holder's, goes with it.
+      const raw = prefs[`shader.${space}`];
+      if (typeof raw !== 'string' || raw === '') continue;
+      let code: string | null;
+      try {
+        const parsed: unknown = JSON.parse(raw);
+        if (parsed === null) code = null;
+        else if (typeof parsed === 'string') code = parsed;
+        else continue;
+      } catch {
+        continue;
       }
+      saveWallShader(space, code);
+      // The shader of the wall on screen must be recompiled now, or it
+      // would keep running the one from before the swap until a switch.
+      if (this.spaces.current === space) this.setWallShader(code, false, space);
     }
     const settings = take('space.settings', (v) =>
       v && typeof v === 'object' ? resolveSettings(v as Partial<SpaceSettings>) : null);
@@ -449,6 +487,10 @@ export class Wall {
     // regular syncs the dock asks for stay cheap.
     const uid = user?.id ?? null;
     if (uid !== this.prefsOwner) {
+      // The first of these is for the session the page opened with.
+      // The flag is read now, before anything waits on the server.
+      const opening = this.opening;
+      this.opening = false;
       const previous = this.prefsOwner;
       this.prefsOwner = uid;
       if (previous !== null && uid !== null) {
@@ -465,12 +507,23 @@ export class Wall {
           if (this.guestProfile) this.applyProfile(this.guestProfile);
           return;
         }
-        // Signed in: the account's shelf is the truth. A shelf with
-        // nothing on it yet (a fresh account) keeps what is on the wall,
-        // and the first save raises it to the database.
+        // Signed in: the account's shelf is the truth.
         const prefs = await this.server.prefs();
         if (this.prefsOwner !== uid) return; // the account changed again meanwhile
-        if (Object.keys(prefs).length > 0) this.applyProfile(prefs);
+        if (opening) {
+          // The page opened with this session, so the wall the browser
+          // holds is this account's own last one, or the guest set: an
+          // empty shelf keeps it. It is not the guest's: a guest who
+          // signs out of this page starts from the standard set.
+          this.guestProfile = this.baseProfile();
+          if (Object.keys(prefs).length > 0) this.applyProfile(prefs);
+          return;
+        }
+        // Signed in from the dock. The wall starts from the standard
+        // set and the account's shelf goes on top, so an account with
+        // nothing saved gets the standard wall. Never what was on
+        // screen: that was the guest's or another account's.
+        this.applyProfile({ ...this.baseProfile(), ...prefs });
       })();
     }
     // The dock's mode toggle follows too: signing in as the admin
@@ -507,6 +560,8 @@ export class Wall {
     void (async () => {
       const ok = await this.server.connect();
       if (!ok) {
+        // No session is taken now: the dock is the only way in.
+        this.opening = false;
         this.dock.showFeed('away');
         return;
       }

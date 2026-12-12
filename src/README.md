@@ -441,6 +441,14 @@ table on change and on sign-out (hooks wired in wall.ts), and the
 leaving account's shelf is written back before another account
 restores its own.
 
+Two rules keep the walls apart on one browser (`syncAccount` and
+`applyProfile` in wall.ts; DECISIONS.md D3). A page that opens signed
+in treats what the browser holds as that account's own cache, so the
+guest set that sign-out restores is the standard set. A sign-in starts
+from the standard set with the account's shelf on top, so an account
+with nothing saved never starts from the wall on screen, which was
+another account's.
+
 ### Checks
 
 ```bash
